@@ -1,0 +1,6 @@
+-r measurement/requirements.txt
+-r generation/requirements.txt
+matplotlib==3.10.0
+nltk==3.10.4
+ruwordnet==0.0.6
+SQLAlchemy==1.4.54

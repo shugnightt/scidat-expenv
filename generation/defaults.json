@@ -1,0 +1,16 @@
+{
+  "base_url": "https://api.redup.ai/llm/v1/",
+  "model": "deepseek-ai/DeepSeek-V4-Flash-Vision-Exp",
+  "reasoning_effort": "max",
+  "seed": 42,
+  "temperature": null,
+  "top_p": null,
+  "article_max_completion_tokens": 32768,
+  "concurrency": 20,
+  "concurrency_reason": null,
+  "max_attempts": 6,
+  "timeout_seconds": 120,
+  "stream_deadline_seconds": 3600,
+  "retry_initial_seconds": 2,
+  "retry_max_seconds": 120
+}

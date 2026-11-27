@@ -1,0 +1,5 @@
+{
+  "bins": 12,
+  "pseudocount": 0.000001,
+  "shuffle_epsilon": 1e-10
+}

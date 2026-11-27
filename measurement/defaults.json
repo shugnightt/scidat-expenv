@@ -1,0 +1,17 @@
+{
+  "device": "auto",
+  "offline_models": false,
+  "context_length": 512,
+  "context_margin": 64,
+  "encoder_batch_size": 4,
+  "tts_width": 100,
+  "tts_stride": 32,
+  "phd_min_points": 24,
+  "phd_scales": 8,
+  "phd_repeats": 3,
+  "phd_alpha": 1.0,
+  "mle_k": [10, 15, 20],
+  "distance_dense_mib": 96,
+  "distance_tile": 512,
+  "seed": 42
+}

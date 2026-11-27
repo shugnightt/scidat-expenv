@@ -1,0 +1,158 @@
+"""Pinned encoder assets, full-document contextual blocks and deterministic test doubles."""
+import gc
+import hashlib
+import json
+import re
+from contextlib import contextmanager
+from pathlib import Path
+
+import numpy as np
+
+ASSETS = json.loads(Path(__file__).with_name("models.json").read_text("utf-8"))
+
+
+def sha256(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def blocks(n, capacity, margin):
+    """(context_start, context_end, owned_start, owned_end) in native subwords."""
+    if min(capacity, capacity - 2*margin) <= 0 or margin < 0:
+        raise ValueError("Invalid encoder context or margin")
+    if not n:
+        return []
+    if n <= capacity:
+        return [(0, n, 0, n)]
+    starts = list(range(0, n - capacity, capacity - 2*margin)) + [n-capacity]
+    boundaries = [0] + [(a + capacity + b)//2 for a, b in zip(starts, starts[1:])] + [n]
+    return [(a, a + capacity, b, c) for a, b, c in zip(starts, boundaries, boundaries[1:])]
+
+
+class Synthetic:
+    device = "cpu"
+
+    def __init__(self, role, cfg):
+        self.role = role
+        self.capacity = cfg["context_length"] - 2
+        self.cfg = cfg
+        self.dimension = 12
+
+    def tokenize(self, text):
+        matches = list(re.finditer(r"\w+|[^\w\s]", text))
+        ids = [int(sha256(m.group().encode())[:8], 16) for m in matches]
+        return ids, [m.span() for m in matches]
+
+    def parts(self, ids, spans):
+        for a, b, start, end in spans:
+            sub = np.asarray(ids[a:b], dtype=np.uint64) % 104729
+            local = np.arange(len(sub))[:, None] + 1
+            axis = np.arange(1, self.dimension + 1)[None, :]
+            prev = np.r_[0, sub[:-1]][:, None]
+            curr = sub[:, None]
+            values = (np.sin((curr + 1) / (axis + 0.25) + local * 0.029)
+                      + np.cos((curr + 1)*(prev + 1) / (axis * 107.0)))
+            yield values[start-a:end-a].astype(np.float32)
+
+
+class Live:
+    def __init__(self, role, cfg):
+        import torch
+        from huggingface_hub import hf_hub_download
+        from transformers import AutoModel, AutoTokenizer
+
+        asset = ASSETS[role]
+        directory = None
+        for name, expected in asset["files"].items():
+            path = Path(hf_hub_download(asset["repository"], name, revision=asset["revision"],
+                                        local_files_only=cfg["offline_models"]))
+            with path.open("rb") as stream:
+                actual = hashlib.file_digest(stream, "sha256").hexdigest()
+            if actual != expected:
+                raise ValueError(f"Model asset checksum mismatch: {asset['repository']}/{name}")
+            directory = path.parent
+        self.tok = AutoTokenizer.from_pretrained(directory, local_files_only=True, use_fast=True)
+        if not self.tok.is_fast:
+            raise ValueError("A tokenizer with original Unicode offset mapping is required")
+        self.device = cfg["device"]
+        if self.device == "auto":
+            self.device = "cuda" if torch.cuda.is_available() else "cpu"
+        self.model = AutoModel.from_pretrained(directory, local_files_only=True, use_safetensors=True,
+                                               add_pooling_layer=False,
+                                               torch_dtype=torch.float32).to(self.device).eval()
+        self.dimension = self.model.config.hidden_size
+        # Both pinned encoders use RoBERTa positional IDs with padding-relative offset.
+        max_positions = self.model.config.max_position_embeddings - self.model.config.pad_token_id - 1
+        limit = min(self.tok.model_max_length, max_positions)
+        if cfg["context_length"] > limit:
+            raise ValueError(f"Requested {cfg['context_length']} positions; model permits {limit}")
+        probe = self.tok.build_inputs_with_special_tokens([-1])
+        self.prefix = probe.index(-1)
+        self.capacity = cfg["context_length"] - (len(probe) - 1)
+        self.cfg = cfg
+
+    def tokenize(self, text):
+        encoded = self.tok(text, add_special_tokens=False, truncation=False, padding=False,
+                           return_offsets_mapping=True, verbose=False)
+        return encoded["input_ids"], encoded["offset_mapping"]
+
+    def parts(self, ids, spans):
+        import torch
+        size = self.cfg["encoder_batch_size"]
+        with torch.inference_mode():
+            for i in range(0, len(spans), size):
+                batch = spans[i:i+size]
+                sequences = [self.tok.build_inputs_with_special_tokens(ids[a:b]) for a, b, _, _ in batch]
+                width = max(map(len, sequences))
+                padded = [row + [self.tok.pad_token_id]*(width-len(row)) for row in sequences]
+                # IDs equal to PAD may themselves occur as literal text; use lengths.
+                mask = [[1]*len(row) + [0]*(width-len(row)) for row in sequences]
+                hidden = self.model(input_ids=torch.tensor(padded, device=self.device),
+                                    attention_mask=torch.tensor(mask, device=self.device)).last_hidden_state
+                for j, (a, _, start, end) in enumerate(batch):
+                    yield hidden[j, self.prefix+start-a:self.prefix+end-a].cpu().numpy()
+
+
+@contextmanager
+def encoder(role, cfg, synthetic):
+    instance = Synthetic(role, cfg) if synthetic else Live(role, cfg)
+    try:
+        yield instance
+    finally:
+        if not synthetic:
+            import torch
+            del instance.model
+            del instance.tok
+            gc.collect()
+            if instance.device.startswith("cuda"):
+                torch.cuda.empty_cache()
+
+
+def encode(model, text, *, pool):
+    ids, offsets = model.tokenize(text)
+    spans = blocks(len(ids), model.capacity, model.cfg["context_margin"])
+    provenance = {
+        "n_tokens": len(ids), "tokens_covered": 0, "input_sha256": sha256(text.encode()),
+        "token_ids_sha256": sha256(np.asarray(ids, dtype="<u8").tobytes()),
+        "blocks": [list(s) for s in spans], "device": model.device,
+    }
+    if pool:
+        vector = np.zeros(model.dimension, dtype=np.float64)
+    else:
+        vector = np.empty((len(ids), model.dimension), dtype=np.float32)
+    cursor = 0
+    for part, (a, b, start, end) in zip(model.parts(ids, spans), spans, strict=True):
+        if start != cursor or part.shape != (end-start, model.dimension):
+            raise RuntimeError("Encoder produced a gap or duplicate in owned token positions")
+        if not np.isfinite(part).all():
+            raise FloatingPointError("Encoder returned non-finite hidden states")
+        if pool:
+            vector += part.sum(axis=0, dtype=np.float64)
+        else:
+            vector[start:end] = part
+        cursor = end
+    if cursor != len(ids):
+        raise RuntimeError("Incomplete subword coverage")
+    provenance["tokens_covered"] = cursor
+    if pool and cursor:
+        vector /= cursor
+    return vector, offsets, provenance

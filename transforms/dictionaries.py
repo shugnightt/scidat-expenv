@@ -1,0 +1,61 @@
+"""Provision immutable lexical resources in the checkout's private runtime."""
+import argparse
+from functools import lru_cache
+from pathlib import Path
+import urllib.request
+
+from pipeline.io import filehash
+
+ROOT = Path(__file__).resolve().parents[1] / ".runtime" / "lexicons"
+FILES = {
+    "en": ("corpora/wordnet.zip",
+           "https://raw.githubusercontent.com/nltk/nltk_data/gh-pages/packages/corpora/wordnet.zip",
+           "cbda5ea6eef7f36a97a43d4a75f85e07fccbb4f23657d27b4ccbc93e2646ab59"),
+    "ru": ("ruwordnet.db", "https://github.com/avidale/python-ruwordnet/releases/download/0.0.4/ruwordnet-2021.db",
+           "584892becc590ab287aa5eb407204962f8ccb58283482fbbbe9e1a75b6d1bd53"),
+}
+
+
+def checked(lang, download=False):
+    name, url, expected = FILES[lang]
+    path = ROOT / name
+    if download and not path.exists():
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_suffix(".partial")
+        urllib.request.urlretrieve(url, tmp)
+        if filehash(tmp) != expected:
+            raise ValueError(f"Отпечаток скачанного словаря {lang} отличается от эталона")
+        tmp.replace(path)
+    if not path.is_file() or filehash(path) != expected:
+        raise ValueError(f"Проверьте словарь {lang}: python -m transforms.dictionaries --download")
+    return path
+
+
+def lookup(lang, path):
+    if lang == "en":
+        import nltk
+        from nltk.corpus.reader import WordNetCorpusReader
+        from nltk.data import ZipFilePathPointer
+        # Construct the reader from these bytes even if the user has another NLTK_DATA.
+        nltk.data.path.insert(0, str(ROOT))
+        reader = WordNetCorpusReader(ZipFilePathPointer(str(path), "wordnet/"), None)
+        def words(word):
+            return (lemma.name() for syn in reader.synsets(word) for lemma in syn.lemmas())
+    else:
+        from ruwordnet import RuWordNet
+        reader = RuWordNet(str(path))
+        def words(word):
+            return (sense.lemma for syn in reader.get_synsets(word) for sense in syn.senses)
+    @lru_cache(maxsize=65536)
+    def candidates(word):
+        return tuple(sorted({v.replace("_", " ").strip() for v in words(word)
+                             if v and v.casefold().strip().replace("_", " ") != word.casefold()}))
+    return candidates
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--download", action="store_true")
+    args = parser.parse_args()
+    for language in FILES:
+        print(language, checked(language, args.download))

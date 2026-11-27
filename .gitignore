@@ -1,0 +1,17 @@
+# Только код, инструкции, шаблоны и воспроизводимые конфигурации.
+/local_pool/
+/selection/
+/preprocessing/
+/datasets/
+/exports/
+/.runtime/
+/runs/*
+!/runs/AGENTS.md
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv*/
+.env*
+*.pem
+*.key
+.ipynb_checkpoints/
