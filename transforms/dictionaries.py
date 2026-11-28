@@ -2,6 +2,7 @@
 import argparse
 from functools import lru_cache
 from pathlib import Path
+import tempfile
 import urllib.request
 
 from pipeline.io import filehash
@@ -19,15 +20,20 @@ FILES = {
 def checked(lang, download=False):
     name, url, expected = FILES[lang]
     path = ROOT / name
-    if download and not path.exists():
-        path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = path.with_suffix(".partial")
+    if path.is_file() and filehash(path) == expected:
+        return path
+    if not download:
+        raise ValueError(f"Проверьте словарь {lang}: python -m transforms.dictionaries --download")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(dir=path.parent, prefix=".partial-", delete=False) as out:
+        tmp = Path(out.name)
+    try:
         urllib.request.urlretrieve(url, tmp)
         if filehash(tmp) != expected:
             raise ValueError(f"Отпечаток скачанного словаря {lang} отличается от эталона")
         tmp.replace(path)
-    if not path.is_file() or filehash(path) != expected:
-        raise ValueError(f"Проверьте словарь {lang}: python -m transforms.dictionaries --download")
+    finally:
+        tmp.unlink(missing_ok=True)
     return path
 
 

@@ -1,47 +1,16 @@
-"""Project DeepPavlov start labels onto original Unicode text."""
-from contextlib import contextmanager, ExitStack
-from concurrent.futures import ThreadPoolExecutor, TimeoutError
-import os
-import json
+"""Reproducible SaT sentence permutations and lexical substitutions."""
+from contextlib import ExitStack
 from pathlib import Path
 import random
 import re
-import subprocess
+import time
 
-from pipeline.io import canonical, hexdigest, read, save
+from pipeline.io import canonical, filehash, hexdigest, read, save
+from pipeline.profiling import enabled, span
 from .dictionaries import FILES, checked, lookup
+from .sat import ASSETS, original_spans, runtime_identity, segmenter
 
-ROOT = Path(__file__).resolve().parents[1]
 LEXEME = re.compile(r"\w+|[^\w\s]", re.UNICODE)
-# The upstream models learn sentence starts on text stripped of .?!,
-MODEL_TOKEN = re.compile(r"\w+|[^\w\s.?!,]", re.UNICODE)
-
-
-def segments(text, spans, tags):
-    if len(spans) != len(tags) or any(t not in {"B-Q", "B-S", "O"} for t in tags):
-        raise ValueError("SentSeg вернул неполные или неизвестные метки")
-    if not text.strip():
-        return []
-    start = len(text) - len(text.lstrip())
-    end = len(text.rstrip())
-    positions = [start]
-    for (left, _), label in zip(spans[1:], tags[1:]):
-        if label == "O":
-            continue
-        # Keep opening quotes and brackets attached to a tagged first word.
-        prefix = left
-        while prefix > positions[-1] and text[prefix - 1] in '«“„"([{':
-            prefix -= 1
-        if prefix > 0 and text[prefix - 1].isspace():
-            left = prefix
-        if positions[-1] < left < end:
-            positions.append(left)
-    out = []
-    for left, right in zip(positions, positions[1:] + [end]):
-        right = left + len(text[left:right].rstrip())
-        if right > left:
-            out.append([left, right])
-    return out
 
 
 def shuffle(text, bounds, fraction, rng):
@@ -85,80 +54,105 @@ def substitute(text, fraction, rng, candidates):
             replacements, len(tokens), len(selected))
 
 
-@contextmanager
-def tagger(lang, synthetic, timeout):
-    if synthetic:
-        yield lambda words: ["B-S" if i % 7 == 0 else "O" for i in range(len(words))]
-        return
-    runtime = ROOT / ".runtime" / "sbd"
-    python = runtime / lang / "bin" / "python"
-    args = [str(python), str(ROOT / "transforms" / "worker.py"), lang, str(runtime / "assets" / lang)]
-    env = {**os.environ, "PYTHONIOENCODING": "utf-8", "PYTHONDONTWRITEBYTECODE": "1"}
-    with subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE, env=env,
-                          text=True, encoding="utf-8", bufsize=1) as child, ThreadPoolExecutor(1) as io:
-        def exchange(words):
-            if not words:
-                return []
-            child.stdin.write(json.dumps({"tokens": words}, ensure_ascii=False) + "\n")
-            child.stdin.flush()
-            line = child.stdout.readline()
-            if not line:
-                raise RuntimeError(f"Остановился процесс DeepPavlov {lang}, код {child.poll()}")
-            return json.loads(line)["tags"]
-        def predict(words):
+def profiled_substitute(text, fraction, rng, candidates):
+    # A single record per document keeps metrics bounded even for long articles.
+    with span("transforms.substitute") as metrics:
+        if not enabled():
+            return substitute(text, fraction, rng, candidates)
+        calls = lookup_ns = 0
+        def timed_lookup(word):
+            nonlocal calls, lookup_ns
+            calls += 1
+            started = time.perf_counter_ns()
             try:
-                return io.submit(exchange, words).result(timeout=timeout)
-            except TimeoutError as exc:
-                child.kill()
-                raise RuntimeError(f"DeepPavlov {lang}: нет ответа за {timeout} секунд") from exc
+                return candidates(word)
+            finally:
+                lookup_ns += time.perf_counter_ns() - started
         try:
-            yield predict
+            return substitute(text, fraction, rng, timed_lookup)
         finally:
-            child.stdin.close()
-            try:
-                child.wait(timeout=30)
-            except subprocess.TimeoutExpired:
-                child.kill()
-                child.wait()
+            metrics.update(lookup_calls=calls, lookup_seconds=lookup_ns / 1e9)
 
 
-def prepare(samples, output_dir, config, *, progress, synthetic=False):
+def synthetic_split(text):
+    """A deterministic offline stand-in used by the synthetic CLI and unit tests."""
+    words = list(re.finditer(r"\w+|[^\w\s.?!,]", text))
+    offsets = [0, *(word.start() for word in words[7::7]), len(text)]
+    return [text[a:b] for a, b in zip(offsets, offsets[1:])]
+
+
+def prepare(samples, output_dir, config, *, progress, synthetic=False, previous=None):
     cfg = config.get("transforms", config)
     sf, pf = cfg["shuffle_fraction"], cfg["synonym_fraction"]
     if not (0 <= sf <= 1 and 0 <= pf <= 1):
         raise ValueError("Доли преобразований должны лежать в [0,1]")
+    requested_device = config.get("measurement", {}).get("device", "auto")
+    runtime = {"device": "synthetic"} if synthetic else runtime_identity(requested_device)
+    module = Path(__file__).parent
+    method = hexdigest(canonical({
+        "assets": None if synthetic else ASSETS, "settings": cfg, "runtime": runtime,
+        "code": {name: filehash(module / name) for name in ("__init__.py", "sat.py", "dictionaries.py")},
+        "lexicons": {} if synthetic else {lang: spec[2] for lang, spec in FILES.items()},
+    }))
     output = {}
-    for lang in sorted({s["lang"] for s in samples}):
-        candidates = predict = None
-        with ExitStack() as stack:
-            for sample in (s for s in samples if s["lang"] == lang):
-                key = sample["source_id"], sample["origin"]
-                text = sample["text"]
-                signature = hexdigest(canonical([key, lang, text, cfg, synthetic]))
-                path = Path(output_dir) / "transformations" / (signature + ".json")
-                if path.exists():
-                    row = read(path)
-                    checksum = row.pop("payload_sha256", None)
-                    if checksum != hexdigest(canonical(row)) or row["signature"] != signature:
-                        raise ValueError("Повреждена запись преобразования")
+    predict = None
+    first = True
+    dictionaries = {}
+    with ExitStack() as stack:
+        for sample in sorted(samples, key=lambda item: item["lang"]):
+            key = sample["source_id"], sample["origin"]
+            text, lang = sample["text"], sample["lang"]
+            if lang not in FILES:
+                raise ValueError(f"Unsupported document language {lang}")
+            with span("transforms.document", source_id=key[0], origin=key[1], lang=lang, synthetic=synthetic):
+                with span("transforms.checkpoint_key"):
+                    digest = hexdigest(text.encode("utf-8"))
+                    signature = hexdigest(canonical([method, key, lang, digest]))
+                    relative = Path("transformations") / (signature + ".json")
+                    dest = Path(output_dir) / relative
+                    saved = dest
+                    if not saved.exists() and previous is not None:
+                        saved = Path(previous) / relative
+                if saved.is_file():
+                    with span("transforms.reuse_checkpoint"):
+                        checkpoint = read(saved)
+                        row = dict(checkpoint)
+                        checksum = row.pop("payload_sha256", None)
+                        if (checksum != hexdigest(canonical(row)) or row.get("signature") != signature
+                                or row.get("text_sha256") != digest):
+                            raise ValueError("Повреждена запись преобразования")
+                        if saved != dest:
+                            save(dest, checkpoint)
                 else:
                     progress("transformations_" + lang, len(output), len(samples), source_id=key[0], origin=key[1])
                     if predict is None:
-                        predict = stack.enter_context(tagger(lang, synthetic, cfg["sbd_timeout_seconds"]))
-                        candidates = (lambda word: (word + "x",)) if synthetic else lookup(lang, checked(lang))
+                        with span("transforms.sbd_model_load", device=runtime["device"], synthetic=synthetic):
+                            predict = synthetic_split if synthetic else stack.enter_context(segmenter(runtime["device"]))
+                    if lang not in dictionaries:
+                        with span("transforms.lexicon_open", lang=lang):
+                            dictionaries[lang] = ((lambda word: (word + "x",)) if synthetic
+                                                  else lookup(lang, checked(lang)))
                     seed = int(hexdigest(canonical([cfg["seed"], *key]))[:16], 16)
-                    tokens = list(MODEL_TOKEN.finditer(text))
-                    tags = predict([m.group() for m in tokens])
-                    bounds = segments(text, [m.span() for m in tokens], tags)
-                    shuffled, slots, order = shuffle(text, bounds, sf, random.Random(seed))
-                    perturbed, changes, total, selected = substitute(text, pf, random.Random(seed), candidates)
+                    with span("transforms.sbd_infer", scope="first" if first else "warm", chars=len(text)):
+                        parts = predict(text)
+                    first = False
+                    with span("transforms.project_boundaries"):
+                        bounds = original_spans(text, parts)
+                    with span("transforms.shuffle", sentences=len(bounds)):
+                        shuffled, slots, order = shuffle(text, bounds, sf, random.Random(seed))
+                    perturbed, changes, total, selected = profiled_substitute(
+                        text, pf, random.Random(seed), dictionaries[lang])
                     row = dict(source_id=key[0], origin=key[1], lang=lang, signature=signature,
-                               text_sha256=hexdigest(text.encode()), seed=seed, spans=bounds,
+                               method_sha256=method, segmenter="synthetic" if synthetic else "sat-3l-sm",
+                               text_sha256=digest, seed=seed, spans=bounds, sentence_count=len(bounds),
                                shuffled=shuffled, selected_slots=slots, sentence_order=order,
                                moved_slots=sum(i != j for i, j in enumerate(order)),
+                               shuffled_sha256=hexdigest(shuffled.encode()) if shuffled is not None else None,
                                perturbed=perturbed, substitutions=changes, token_count=total,
+                               perturbed_sha256=hexdigest(perturbed.encode()) if perturbed is not None else None,
                                sampled_token_count=selected, lexicon_sha256=None if synthetic else FILES[lang][2])
-                    save(path, {**row, "payload_sha256": hexdigest(canonical(row))})
+                    with span("transforms.write_checkpoint"):
+                        save(dest, {**row, "payload_sha256": hexdigest(canonical(row))})
                 output[key] = row
                 progress("transformations_" + lang, len(output), len(samples))
     return output

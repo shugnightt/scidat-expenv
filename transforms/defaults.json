@@ -1,6 +1,5 @@
 {
   "seed": 42,
-  "sbd_timeout_seconds": 900,
   "shuffle_fraction": 0.7,
   "synonym_fraction": 0.7
 }

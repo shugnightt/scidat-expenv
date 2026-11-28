@@ -13,6 +13,28 @@ from pipeline.status import utc
 ROOT = Path(__file__).resolve().parent
 
 
+def runtime_environment(read_key):
+    runtime = ROOT / ".runtime"
+    for name, subdir in (("HF_HOME", "huggingface"), ("HF_HUB_CACHE", "huggingface/hub"),
+                         ("TORCH_HOME", "torch"), ("NLTK_DATA", "lexicons"),
+                         ("XDG_CACHE_HOME", "cache")):
+        os.environ[name] = str(runtime / subdir)
+    os.environ.setdefault("MPLCONFIGDIR", str(runtime / "matplotlib"))
+    if sys.platform.startswith("linux"):
+        scratch = runtime / "tmp"
+        scratch.mkdir(parents=True, exist_ok=True)
+        os.environ["TMPDIR"] = str(scratch)
+    if read_key and not os.environ.get("LLM_API_KEY") and (ROOT / ".env").is_file():
+        for line in (ROOT / ".env").read_text(encoding="utf-8-sig").splitlines():
+            name, sep, value = line.strip().removeprefix("export ").partition("=")
+            if sep and name.strip() == "LLM_API_KEY":
+                key = value.strip()
+                if len(key) >= 2 and key[0] == key[-1] and key[0] in ("'", '"'):
+                    key = key[1:-1]
+                os.environ["LLM_API_KEY"] = key
+                break
+
+
 def parser():
     p = argparse.ArgumentParser(description="SciDat — управление итерацией")
     commands = p.add_subparsers(dest="command", required=True)
@@ -27,7 +49,23 @@ def parser():
     inspect.add_argument("--run", required=True, metavar="ID")
     bring = commands.add_parser("import", help="Проверить и импортировать ZIP из exports")
     bring.add_argument("archive", type=Path)
-    for cmd in (launch, inspect, bring):
+    variants = []
+    for name, desc in (("remeasure", "Новые измерения на сохранённых текстах"),
+                       ("reaggregate", "Новые агрегаты по готовым измерениям")):
+        cmd = commands.add_parser(name, help=desc)
+        cmd.add_argument("--parent", required=True, help="ID завершённого или импортированного запуска")
+        cmd.add_argument("--run", required=True, help="Новый ID")
+        cmd.add_argument("--config", type=Path)
+        cmd.add_argument("--foreground", action="store_true")
+        cmd.add_argument("--ticket", help=argparse.SUPPRESS)
+        cmd.set_defaults(synthetic=False)
+        variants.append(cmd)
+    compare = commands.add_parser("compare", help="Сравнить итерации на общих исходниках и корзинах")
+    compare.add_argument("--left", required=True)
+    compare.add_argument("--right", required=True)
+    compare.add_argument("--output", required=True, type=Path)
+    compare.add_argument("--config", type=Path)
+    for cmd in (launch, inspect, bring, compare, *variants):
         cmd.add_argument("--workspace", type=Path, default=ROOT, help="Корень runs/ и exports/")
     return p
 
@@ -63,8 +101,12 @@ def launch(args):
         return execute(args)
     token = uuid.uuid4().hex
     ticket = root / "launch" / (token + ".json")
-    command = [sys.executable, str(ROOT / "run.py"), "start", "--foreground", "--ticket", token,
-               "--dataset", str(args.dataset.resolve()), "--workspace", str(args.workspace), "--run", run_id]
+    command = [sys.executable, str(ROOT / "run.py"), args.command, "--foreground", "--ticket", token,
+               "--workspace", str(args.workspace), "--run", run_id]
+    if args.command == "start":
+        command.extend(["--dataset", str(args.dataset.resolve())])
+    else:
+        command.extend(["--parent", identifier(args.parent)])
     if args.config:
         command.extend(["--config", str(args.config.resolve())])
     if args.synthetic:
@@ -88,9 +130,17 @@ def launch(args):
 def main():
     args = parser().parse_args()
     try:
+        runtime_environment(args.command == "start" and not args.synthetic)
         if args.command == "import":
             from pipeline.archive import import_run
             output = import_run(args.archive, args.workspace.resolve() / "runs")
+        elif args.command == "compare":
+            from pipeline.comparison import compare
+            from pipeline.variants import parent_run
+            left = parent_run(args.workspace, args.left)[0]
+            right = parent_run(args.workspace, args.right)[0]
+            compare(left, right, args.output, read(args.config) if args.config else None)
+            output = args.output.resolve()
         elif args.command == "status":
             output = state(args)
         else:

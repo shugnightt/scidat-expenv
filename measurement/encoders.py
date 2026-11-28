@@ -8,7 +8,21 @@ from pathlib import Path
 
 import numpy as np
 
+from pipeline.profiling import enabled, span
+
 ASSETS = json.loads(Path(__file__).with_name("models.json").read_text("utf-8"))
+HF_CACHE = Path(__file__).resolve().parents[1] / ".runtime" / "huggingface" / "hub"
+
+
+def model_directory(asset, *, offline):
+    from huggingface_hub import hf_hub_download
+    for name, expected in asset["files"].items():
+        path = Path(hf_hub_download(asset["repository"], name, revision=asset["revision"],
+                                    cache_dir=HF_CACHE, local_files_only=offline))
+        with path.open("rb") as stream:
+            if hashlib.file_digest(stream, "sha256").hexdigest() != expected:
+                raise ValueError(f"Model asset checksum mismatch: {asset['repository']}/{name}")
+    return path.parent
 
 
 def sha256(data):
@@ -28,6 +42,14 @@ def blocks(n, capacity, margin):
     return [(a, a + capacity, b, c) for a, b, c in zip(starts, boundaries, boundaries[1:])]
 
 
+def finish_gpu_work(device):
+    # A blocking CPU copy already finishes the distance tiles. For model
+    # forward passes one stream fence per batch attributes time to inference.
+    if enabled() and device.startswith("cuda"):
+        import torch
+        torch.cuda.current_stream(device).synchronize()
+
+
 class Synthetic:
     device = "cpu"
 
@@ -44,41 +66,39 @@ class Synthetic:
 
     def parts(self, ids, spans):
         for a, b, start, end in spans:
-            sub = np.asarray(ids[a:b], dtype=np.uint64) % 104729
-            local = np.arange(len(sub))[:, None] + 1
-            axis = np.arange(1, self.dimension + 1)[None, :]
-            prev = np.r_[0, sub[:-1]][:, None]
-            curr = sub[:, None]
-            values = (np.sin((curr + 1) / (axis + 0.25) + local * 0.029)
-                      + np.cos((curr + 1)*(prev + 1) / (axis * 107.0)))
+            with span("measurement.encoder.batch", device=self.device, synthetic=True,
+                      block_count=1, context_start=a, context_end=b):
+                sub = np.asarray(ids[a:b], dtype=np.uint64) % 104729
+                local = np.arange(len(sub))[:, None] + 1
+                axis = np.arange(1, self.dimension + 1)[None, :]
+                prev = np.r_[0, sub[:-1]][:, None]
+                curr = sub[:, None]
+                values = (np.sin((curr + 1) / (axis + 0.25) + local * 0.029)
+                          + np.cos((curr + 1)*(prev + 1) / (axis * 107.0)))
             yield values[start-a:end-a].astype(np.float32)
 
 
 class Live:
     def __init__(self, role, cfg):
         import torch
-        from huggingface_hub import hf_hub_download
         from transformers import AutoModel, AutoTokenizer
 
         asset = ASSETS[role]
-        directory = None
-        for name, expected in asset["files"].items():
-            path = Path(hf_hub_download(asset["repository"], name, revision=asset["revision"],
-                                        local_files_only=cfg["offline_models"]))
-            with path.open("rb") as stream:
-                actual = hashlib.file_digest(stream, "sha256").hexdigest()
-            if actual != expected:
-                raise ValueError(f"Model asset checksum mismatch: {asset['repository']}/{name}")
-            directory = path.parent
-        self.tok = AutoTokenizer.from_pretrained(directory, local_files_only=True, use_fast=True)
+        with span("measurement.model.resolve_verify", repository=asset["repository"]):
+            directory = model_directory(asset, offline=cfg["offline_models"])
+        with span("measurement.model.tokenizer_load"):
+            self.tok = AutoTokenizer.from_pretrained(directory, local_files_only=True, use_fast=True)
         if not self.tok.is_fast:
             raise ValueError("A tokenizer with original Unicode offset mapping is required")
         self.device = cfg["device"]
         if self.device == "auto":
             self.device = "cuda" if torch.cuda.is_available() else "cpu"
-        self.model = AutoModel.from_pretrained(directory, local_files_only=True, use_safetensors=True,
-                                               add_pooling_layer=False,
-                                               torch_dtype=torch.float32).to(self.device).eval()
+        with span("measurement.model.weights_load", device="cpu"):
+            self.model = AutoModel.from_pretrained(directory, local_files_only=True, use_safetensors=True,
+                                                   add_pooling_layer=False, torch_dtype=torch.float32)
+        with span("measurement.model.to_device", device=self.device):
+            self.model = self.model.to(self.device).eval()
+            finish_gpu_work(self.device)
         self.dimension = self.model.config.hidden_size
         # Both pinned encoders use RoBERTa positional IDs with padding-relative offset.
         max_positions = self.model.config.max_position_embeddings - self.model.config.pad_token_id - 1
@@ -101,34 +121,49 @@ class Live:
         with torch.inference_mode():
             for i in range(0, len(spans), size):
                 batch = spans[i:i+size]
-                sequences = [self.tok.build_inputs_with_special_tokens(ids[a:b]) for a, b, _, _ in batch]
-                width = max(map(len, sequences))
-                padded = [row + [self.tok.pad_token_id]*(width-len(row)) for row in sequences]
-                # IDs equal to PAD may themselves occur as literal text; use lengths.
-                mask = [[1]*len(row) + [0]*(width-len(row)) for row in sequences]
-                hidden = self.model(input_ids=torch.tensor(padded, device=self.device),
-                                    attention_mask=torch.tensor(mask, device=self.device)).last_hidden_state
-                for j, (a, _, start, end) in enumerate(batch):
-                    yield hidden[j, self.prefix+start-a:self.prefix+end-a].cpu().numpy()
+                with span("measurement.encoder.batch", device=self.device, block_count=len(batch),
+                          batch_index=i // size, context_start=batch[0][0], context_end=batch[-1][1]):
+                    with span("measurement.encoder.pack"):
+                        sequences = [self.tok.build_inputs_with_special_tokens(ids[a:b]) for a, b, _, _ in batch]
+                        width = max(map(len, sequences))
+                        padded = [row + [self.tok.pad_token_id]*(width-len(row)) for row in sequences]
+                        # IDs equal to PAD may themselves occur as literal text.
+                        mask = [[1]*len(row) + [0]*(width-len(row)) for row in sequences]
+                    with span("measurement.encoder.input_transfer", padded_width=width):
+                        token_ids = torch.tensor(padded, device=self.device)
+                        attention = torch.tensor(mask, device=self.device)
+                    with span("measurement.encoder.forward", padded_width=width):
+                        hidden = self.model(input_ids=token_ids, attention_mask=attention).last_hidden_state
+                        finish_gpu_work(self.device)
+                    with span("measurement.encoder.output_transfer"):
+                        parts = [hidden[j, self.prefix+start-a:self.prefix+end-a].cpu().numpy()
+                                 for j, (a, _, start, end) in enumerate(batch)]
+                # A timing scope must finish before yielding to the caller's CPU pooling.
+                yield from parts
 
 
 @contextmanager
 def encoder(role, cfg, synthetic):
-    instance = Synthetic(role, cfg) if synthetic else Live(role, cfg)
+    with span("measurement.model.load", model_role=role, requested_device=cfg["device"],
+              synthetic=synthetic) as labels:
+        instance = Synthetic(role, cfg) if synthetic else Live(role, cfg)
+        labels["device"] = instance.device
     try:
         yield instance
     finally:
-        if not synthetic:
-            import torch
-            del instance.model
-            del instance.tok
-            gc.collect()
-            if instance.device.startswith("cuda"):
-                torch.cuda.empty_cache()
+        with span("measurement.model.release", model_role=role, device=instance.device, synthetic=synthetic):
+            if not synthetic:
+                import torch
+                del instance.model
+                del instance.tok
+                gc.collect()
+                if instance.device.startswith("cuda"):
+                    torch.cuda.empty_cache()
 
 
 def encode(model, text, *, pool):
-    ids, offsets = model.tokenize(text)
+    with span("measurement.encoder.tokenize", characters=len(text)):
+        ids, offsets = model.tokenize(text)
     spans = blocks(len(ids), model.capacity, model.cfg["context_margin"])
     provenance = {
         "n_tokens": len(ids), "tokens_covered": 0, "input_sha256": sha256(text.encode()),
@@ -141,14 +176,16 @@ def encode(model, text, *, pool):
         vector = np.empty((len(ids), model.dimension), dtype=np.float32)
     cursor = 0
     for part, (a, b, start, end) in zip(model.parts(ids, spans), spans, strict=True):
-        if start != cursor or part.shape != (end-start, model.dimension):
-            raise RuntimeError("Encoder produced a gap or duplicate in owned token positions")
-        if not np.isfinite(part).all():
-            raise FloatingPointError("Encoder returned non-finite hidden states")
-        if pool:
-            vector += part.sum(axis=0, dtype=np.float64)
-        else:
-            vector[start:end] = part
+        with span("measurement.encoder.pool" if pool else "measurement.encoder.collect",
+                  owned_start=start, owned_end=end):
+            if start != cursor or part.shape != (end-start, model.dimension):
+                raise RuntimeError("Encoder produced a gap or duplicate in owned token positions")
+            if not np.isfinite(part).all():
+                raise FloatingPointError("Encoder returned non-finite hidden states")
+            if pool:
+                vector += part.sum(axis=0, dtype=np.float64)
+            else:
+                vector[start:end] = part
         cursor = end
     if cursor != len(ids):
         raise RuntimeError("Incomplete subword coverage")

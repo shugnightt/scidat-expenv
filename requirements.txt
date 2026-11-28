@@ -4,3 +4,14 @@ matplotlib==3.10.0
 nltk==3.10.4
 ruwordnet==0.0.6
 SQLAlchemy==1.4.54
+psutil==7.0.0
+wtpsplit==2.2.2
+pandas==2.2.3
+scikit-learn==1.6.1
+# Versions of tokenizer and sklearn dependencies recorded in the real server pilot.
+protobuf==5.28.3
+tqdm==4.67.1
+joblib==1.4.2
+threadpoolctl==3.5.0
+# Keep any vision modules visible to Transformers ABI-compatible with the V100 torch build.
+torchvision==0.21.0+cu126

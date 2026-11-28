@@ -4,19 +4,37 @@ from pathlib import Path
 import stat
 import tempfile
 import zipfile
+from time import perf_counter_ns
 
 from .io import canonical, filehash, identifier, lock, read, safe_parts, save
 
 MANIFEST = "archive-manifest.json"
 
 
-def build(result, run_id, exports):
+PROFILE_SUMMARIES = {'profiling/summary.json', 'profiling/summary.csv', 'profiling/report.html'}
+RAW_PROFILE = re.compile(r'profiling/session-[0-9a-f]{32}[.]jsonl')
+WINDOW_TIMINGS = re.compile(r'profiling/window-timings/(?:[a-zA-Z0-9_.-]+/)*[a-zA-Z0-9_.-]+[.]json')
+
+
+def build(result, run_id, exports, *, timings=None):
+    timings = {} if timings is None else timings
+    pack_started = perf_counter_ns()
     exports.mkdir(parents=True, exist_ok=True)
     target = exports / (identifier(run_id) + ".zip")
     fixed = {"conditions.json", "execution.json", "input/manifest.json", "cohort.json", "measurements.json",
              "measurement-checkpoints/method.json", "report.html", "tts-distributions.svg", "generation/snapshot.json"}
     fixed.update("tables/" + s for s in ("summary.json", "summary.csv", "memberships.csv", "windows.csv",
                                          "histogram.csv", "documents.csv"))
+    if read(result / 'conditions.json').get('profiling') is True:
+        fixed.update(PROFILE_SUMMARIES)
+        journals = {x.relative_to(result).as_posix() for x in (result / 'profiling').glob('session-*.jsonl')}
+        if not journals or not all(RAW_PROFILE.fullmatch(x) for x in journals):
+            raise ValueError('Missing or invalid profiling journals')
+        fixed.update(journals)
+        fixed.update(p.relative_to(result).as_posix() for p in (result / "profiling/window-timings").rglob("*.json"))
+    for area in ("measurement-checkpoints", "provenance"):
+        fixed.update(p.relative_to(result).as_posix() for p in (result / area).rglob("*") if p.is_file()
+                     and not p.name.startswith(".") and p.suffix in (".py", ".json", ".sh", ".txt"))
     fixed.update("implementation/" + name for name in read(result / "conditions.json")["implementation"])
     fixed.update("input/" + s["path"] for s in read(result / "input/manifest.json")["documents"])
     fixed.update(s["article_path"] for s in read(result / "cohort.json") if s["article_path"])
@@ -38,9 +56,14 @@ def build(result, run_id, exports):
                 z.write(path, name)
                 records.append({"path": name, "size": path.stat().st_size, "sha256": filehash(path)})
             z.writestr(MANIFEST, canonical({"schema_version": 1, "run_id": run_id, "files": records}))
+        timings['archive_pack_ns'] = perf_counter_ns() - pack_started
+        verify_started = perf_counter_ns()
         with zipfile.ZipFile(draft) as z:
             verify(z)
+        timings['archive_verify_ns'] = perf_counter_ns() - verify_started
+        publish_started = perf_counter_ns()
         draft.replace(target)
+        timings['archive_publish_ns'] = perf_counter_ns() - publish_started
     return target
 
 
@@ -63,7 +86,24 @@ def verify(z, out=None):
             or not {"conditions.json", "measurements.json", "report.html", "cohort.json", "tables/summary.json"} <= expected.keys()):
         raise ValueError("Состав архива расходится с манифестом")
     import hashlib
-    if json.loads(z.read("conditions.json"))["run_id"] != run_id:
+    conditions = json.loads(z.read('conditions.json'))
+    mode = conditions.get('profiling')
+    if 'profiling' in conditions and type(mode) is not bool:
+        raise ValueError('Invalid profile flag')
+    supplied = {name for name in expected if name.startswith('profiling/')}
+    if mode is True:
+        if not PROFILE_SUMMARIES <= supplied:
+            raise ValueError('Missing profiling summaries')
+        summary = json.loads(z.read('profiling/summary.json'))
+        session_ids = [s['session_id'] for s in summary['sessions']]
+        journals = {'profiling/session-' + sid + '.jsonl' for sid in session_ids}
+        if (not journals or len(journals) != len(session_ids) or
+                not all(RAW_PROFILE.fullmatch(name) for name in journals) or
+                {name for name in supplied if not WINDOW_TIMINGS.fullmatch(name)} != PROFILE_SUMMARIES | journals):
+            raise ValueError('Profiling journals do not match declared sessions')
+    elif supplied:
+        raise ValueError('Archive has undeclared profiling data')
+    if conditions['run_id'] != run_id:
         raise ValueError("Идентификатор результата отличается от манифеста")
     for name, item in expected.items():
         if z.getinfo(name).file_size != item["size"]:

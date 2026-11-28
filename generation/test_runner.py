@@ -123,6 +123,30 @@ class GenerationTests(unittest.TestCase):
         self.assertEqual(bad["error"]["http_status"], 429)
         self.assertEqual(len(list(self.out.rglob("attempt-*.json"))), 3)
 
+    def test_length_excludes_entire_pair_and_never_resends_on_resume(self):
+        for stage in ("summary", "article"):
+            for visible in ("", "Содержание: завершённый блок Профиль: подробный профиль"):
+                with self.subTest(stage=stage, partial=bool(visible)):
+                    class Limited(Synthetic):
+                        @contextmanager
+                        def open(self, payload, source, current):
+                            if current != stage:
+                                with super().open(payload, source, current) as chunks:
+                                    yield chunks
+                                return
+                            yield iter([json.dumps({"choices": [{"delta": {"content": visible},
+                                                               "finish_reason": "length"}],
+                                                    "usage": {"completion_tokens": 32768}}), "[DONE]"])
+                    self.out = Path(self.temp.name) / (stage + str(bool(visible)))
+                    reason = stage + ("_length_limit_partial" if visible else "_length_limit_no_text")
+                    with patch.object(runner, "Synthetic", Limited):
+                        rows = self.generate(docs(1))
+                        self.assertEqual(rows, self.generate(docs(1)))
+                    row = rows[0]
+                    self.assertEqual((row["status"], row["reason"]), ("excluded", reason))
+                    self.assertEqual(row[stage + "_meta"]["usage"]["completion_tokens"], 32768)
+                    self.assertEqual(len(list(self.out.rglob("attempt-*.json"))), 1 if stage == "summary" else 2)
+
     def test_sse_framing(self):
         stream = io.BytesIO(b': heartbeat\r\n\r\ndata: {"choices": []}\r\n\r\ndata: [DONE]\n\n')
         self.assertEqual(list(events(stream)), ['{"choices": []}', "[DONE]"])

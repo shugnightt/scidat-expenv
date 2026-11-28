@@ -61,6 +61,7 @@ class Status:
     def __enter__(self):
         self.previous = restore(self.directory, self.state["started_at"])
         self.number = len(self.previous) + 1
+        self.state["session"] = self.number
         self.path = self.directory / "timing" / f"session-{self.number:06d}.json"
         self.flush(True)
         self.thread.start()

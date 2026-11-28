@@ -1,4 +1,5 @@
 """Durable bounded scheduler for summary → screening → article."""
+from contextvars import copy_context
 import hashlib
 import heapq
 import itertools
@@ -13,6 +14,7 @@ from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from contextlib import contextmanager
 from pathlib import Path
 
+from pipeline.profiling import span
 from .protocol import MODULE, PAIR_PATH, request, settings, source_inventory, validate_pair
 from .records import digest, load, read_record, save, utc, write_record
 from .screening import summary_length_screening
@@ -105,25 +107,41 @@ class Stage:
             raise RequestFailure("session_interrupted", retryable=True)
         self.tries += 1
         i = self.tries + self.previous
+        source = session.sources[self.sid]
+        with span("generation.attempt", source_id=self.sid, lang=source["lang"], stage=self.name, attempt=i,
+                  synthetic=session.synthetic, retry_in_session=self.tries > 1):
+            return self._request(session, i)
+
+    def _request(self, session, i):
         path = self.path / f"attempt-{i:06d}.json"
         attempt = {"stage_sha256": self.key, "attempt": i, "session_id": session.id,
                    "started_at": utc(), "state": "started"}
-        write_record(path, attempt)
+        with span("generation.attempt.write_started"):
+            write_record(path, attempt)
         start = time.monotonic()
         try:
             response = consume(session.transport, self.payload, session.sources[self.sid], self.name,
                                session.counters, session.stop, session.config["stream_deadline_seconds"])
         except RequestFailure as exc:
-            write_record(path, {**attempt, "state": "failed", "error": exc.info,
-                                "partial_visible_text": exc.partial, "finished_at": utc(),
-                                "duration_seconds": time.monotonic() - start})
+            with span("generation.attempt.write_failure", http_status=exc.info["http_status"], retryable=exc.info["retryable"]):
+                write_record(path, {**attempt, "state": "failed", "error": exc.info,
+                                    "partial_visible_text": exc.partial, "finished_at": utc(),
+                                    "duration_seconds": time.monotonic() - start})
             raise
-        response["normalized"] = " ".join(response["raw"].split())
+        with span("generation.normalize_response"):
+            response["normalized"] = " ".join(response["raw"].split())
         reason = response["meta"]["finish_reason"]
         response["meta"].update(status={"stop": "complete", "length": "incomplete"}.get(reason, "unknown"),
                                 max_completion_tokens=self.payload.get("max_completion_tokens"))
-        write_record(path, {**attempt, "state": "succeeded", "finished_at": utc(),
-                            "duration_seconds": time.monotonic() - start, "response": response})
+        usage = response["meta"].get("usage") or {}
+        details = usage.get("completion_tokens_details") or {}
+        reasoning = details.get("reasoning_tokens", usage.get("reasoning_tokens"))
+        total = usage.get("completion_tokens")
+        if type(reasoning) is int and type(total) is int and reasoning > total:
+            response["meta"]["usage_anomaly"] = "reasoning_exceeds_completion"
+        with span("generation.attempt.write_success"):
+            write_record(path, {**attempt, "state": "succeeded", "finished_at": utc(),
+                                "duration_seconds": time.monotonic() - start, "response": response})
         return response
 
 
@@ -133,6 +151,7 @@ class Session:
         self.out = out
         self.config = config
         self.pair = frozen["pair"]
+        self.synthetic = frozen["synthetic"]
         self.signature = digest(frozen)
         self.transport = transport
         self.progress = progress
@@ -140,6 +159,7 @@ class Session:
         self.stop = threading.Event()
         self.counters = Counters()
         self.queue = []
+        self.peak_queued_stages = 0
         self.serial = itertools.count()
         self.active = {}
         self.rows = {}
@@ -149,17 +169,23 @@ class Session:
         self.session_path = out / "sessions" / (self.id + ".json")
 
     def enqueue(self, job, delay=0):
-        heapq.heappush(self.queue, (time.monotonic() + delay, next(self.serial), job))
+        job.queued_at = time.monotonic()
+        job.retry_delay = delay
+        heapq.heappush(self.queue, (job.queued_at + delay, next(self.serial), job))
+        self.peak_queued_stages = max(self.peak_queued_stages, len(self.queue))
 
     def stage(self, sid, stage):
         source = self.sources[sid]
         directory = self.out / "documents" / hashlib.sha256(sid.encode("utf-8")).hexdigest()
         summary = self.rows[sid].get("summary") if stage == "article" else None
-        payload = request(self.config, self.pair[stage], stage, source, summary)
-        job = Stage(directory, sid, stage, payload, self.signature)
-        job.prepare()
+        with span("generation.render_request", source_id=sid, lang=source["lang"], stage=stage):
+            payload = request(self.config, self.pair[stage], stage, source, summary)
+            job = Stage(directory, sid, stage, payload, self.signature)
+        with span("generation.verify_or_save_request", source_id=sid, lang=source["lang"], stage=stage):
+            job.prepare()
         if job.complete is not None:
-            self.accept(job, job.complete)
+            with span("generation.reuse_response", source_id=sid, lang=source["lang"], stage=stage, attempt=job.previous):
+                self.accept(job, job.complete)
         else:
             self.enqueue(job)
 
@@ -168,8 +194,14 @@ class Session:
         row[job.name] = response["normalized"]
         row[job.name + "_meta"] = response["meta"]
         reason = None
-        if job.name == "summary":
-            screening = summary_length_screening(self.sources[job.sid]["text"], response["normalized"])
+        if response["meta"]["finish_reason"] == "length":
+            suffix = "partial" if response["normalized"] else "no_text"
+            reason = f"{job.name}_length_limit_{suffix}"
+        elif response["meta"]["status"] != "complete":
+            reason = f"{job.name}_not_complete"
+        elif job.name == "summary":
+            with span("generation.summary_screen", source_id=job.sid, lang=row["lang"], stage=job.name):
+                screening = summary_length_screening(self.sources[job.sid]["text"], response["normalized"])
             row["summary_screening"] = screening
             row["summary_chars"] = len(response["normalized"])
             reason = screening["reason"]
@@ -178,10 +210,6 @@ class Session:
                 return
         elif not row["article"]:
             reason = "article_empty"
-        if reason is None and row["summary_meta"]["status"] != "complete":
-            reason = "summary_not_complete"
-        if reason is None and row["article_meta"]["status"] != "complete":
-            reason = "article_not_complete"
         row.update(status="excluded" if reason else "ok", reason=reason)
         self.done += 1
 
@@ -190,9 +218,10 @@ class Session:
         record = {"session_id": self.id, "started_at": self.start, "updated_at": utc(),
                   "elapsed_seconds": time.monotonic() - self.clock, "status": status, "error": error,
                   "documents_done": self.done, "documents_total": len(self.sources),
-                  "queued_stages": len(self.queue), **counts, "python": platform.python_version(),
+                  "queued_stages": len(self.queue), "peak_queued_stages": self.peak_queued_stages, **counts, "python": platform.python_version(),
                   "tls": ssl.OPENSSL_VERSION}
-        save(self.session_path, record)
+        with span("generation.write_session"):
+            save(self.session_path, record)
         self.progress("generation", self.done, len(self.sources), **counts, queued_stages=len(self.queue))
 
     def handle(self, future):
@@ -217,7 +246,12 @@ class Session:
             now = time.monotonic()
             while self.queue and len(self.active) < self.config["concurrency"] and self.queue[0][0] <= now:
                 _, _, job = heapq.heappop(self.queue)
-                self.active[executor.submit(job.run, self)] = job
+                context = copy_context()
+                with span("generation.queue_dispatch", source_id=job.sid, lang=self.sources[job.sid]["lang"],
+                          stage=job.name, attempt=job.previous + job.tries + 1,
+                          queue_depth_before_dispatch=len(self.queue)+1, queue_seconds=time.monotonic() - job.queued_at, retry_delay_seconds=job.retry_delay):
+                    future = executor.submit(context.run, job.run, self)
+                self.active[future] = job
             timeout = 5
             if self.queue and len(self.active) < self.config["concurrency"]:
                 timeout = min(timeout, max(0, self.queue[0][0] - time.monotonic()))
@@ -257,8 +291,10 @@ def generate(sources, output_dir: Path, config: dict, *, progress, synthetic=Fal
     """Run or resume generation with one frozen protocol and verified per-attempt checkpoints."""
     sources = list(sources)
     config = settings(config)
-    inventory = source_inventory(sources)
+    with span("generation.source_inventory", documents=len(sources)):
+        inventory = source_inventory(sources)
     output_dir = Path(output_dir)
     transport = Synthetic() if synthetic else Redup(config, os.environ.get("LLM_API_KEY"))
-    frozen = freeze(output_dir, config, inventory, synthetic)
+    with span("generation.freeze_protocol", documents=len(sources), synthetic=synthetic):
+        frozen = freeze(output_dir, config, inventory, synthetic)
     return Session(sources, output_dir, config, frozen, transport, progress).run()

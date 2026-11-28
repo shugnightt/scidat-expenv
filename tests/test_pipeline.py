@@ -11,13 +11,15 @@ import statistics
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 RUN = "cli-technical-check"
 SETTINGS = {"measurement": {"tts_width": 32, "tts_stride": 12, "phd_min_points": 6,
-                            "phd_scales": 5, "phd_repeats": 3, "phd_alpha": 2.0, "mle_k": [4]}}
+                            "phd_scales": 5, "phd_repeats": 3, "phd_alpha": 2.0, "mle_k": [4],
+                            "tts_phd_min_points": 6, "tts_workers": 1}}
 SENTENCES = {
     "en": [
         "The first instrument recorded the changing angle during the quiet interval.",
@@ -104,9 +106,9 @@ class HTMLTable(HTMLParser):
 
 
 class PipelineTest(unittest.TestCase):
-    def cli(self, *args, success=True):
+    def cli(self, *args, success=True, profile=True):
         env = {**os.environ, "PYTHONDONTWRITEBYTECODE": "1", "MPLCONFIGDIR": str(self.temp / "mpl"),
-               "PYTHONIOENCODING": "utf-8"}
+               "PYTHONIOENCODING": "utf-8", "SCIDAT_PROFILE": "1" if profile else "0"}
         env.pop("LLM_API_KEY", None)
         proc = subprocess.run([sys.executable, str(ROOT / "run.py"), *map(str, args)], cwd=self.temp,
                               capture_output=True, encoding="utf-8", errors="replace", timeout=180, env=env)
@@ -119,6 +121,48 @@ class PipelineTest(unittest.TestCase):
     def start(self, package, *, success=True):
         return self.cli("start", "--dataset", package, "--run", RUN, "--workspace", self.server,
                         "--config", self.config, "--synthetic", "--foreground", success=success)
+
+    def test_resume_after_worker_stops_between_generation_and_measurements(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self.temp = Path(tmp)
+            self.server = self.temp / "workspace"
+            package = self.temp / "package"
+            self.config = self.temp / "config.json"
+            self.config.write_text(json.dumps(SETTINGS), encoding="utf-8")
+            dataset(package)
+            marker = self.temp / "entered-measurement"
+            # Stop only this test's worker, at a known boundary after its real writes.
+            probe = (
+                "import sys,time; from pathlib import Path; "
+                "sys.path.insert(0, sys.argv.pop(1)); marker=Path(sys.argv.pop(1)); "
+                "import run, pipeline.iteration as it; "
+                "it.measure=lambda *a,**kw: (marker.touch(), time.sleep(90)); "
+                "raise SystemExit(run.main())"
+            )
+            env = {**os.environ, "SCIDAT_PROFILE":"1", "PYTHONDONTWRITEBYTECODE":"1",
+                   "MPLCONFIGDIR": str(self.temp / "mpl")}
+            cmd = [sys.executable, "-B", "-c", probe, str(ROOT), str(marker), "start",
+                   "--workspace", str(self.server), "--run", RUN, "--dataset", str(package),
+                   "--config", str(self.config), "--synthetic", "--foreground"]
+            with subprocess.Popen(cmd, cwd=self.temp, env=env) as worker:
+                try:
+                    deadline = time.monotonic() + 45
+                    while not marker.exists() and worker.poll() is None and time.monotonic() < deadline:
+                        time.sleep(0.1)
+                    self.assertTrue(marker.exists(), "Worker did not reach the checkpoint")
+                finally:
+                    if worker.poll() is None:
+                        worker.terminate()
+                    worker.wait(timeout=20)
+            run_dir = self.server / "runs" / RUN
+            generation = run_dir / "result/generation"
+            before = {p: sha(p.read_bytes()) for p in generation.rglob("attempt-*.json")}
+            self.assertEqual(len(before), 8)
+            self.start(package)
+            self.assertEqual(before, {p: sha(p.read_bytes()) for p in generation.rglob("attempt-*.json")})
+            self.assertEqual(read(run_dir / "receipt.json")["session_count"], 2)
+            sessions = read(run_dir / "result/profiling/summary.json")["sessions"]
+            self.assertTrue(any(s["status"] == "interrupted" and s["unfinished"] for s in sessions))
 
     def assert_machine_results(self, result):
         measurements = read(result / "measurements.json")
@@ -224,6 +268,30 @@ class PipelineTest(unittest.TestCase):
             self.cli("import", archive, "--workspace", local)
             result = local / "runs" / RUN / "result"
             self.assert_machine_results(result)
+            self.assertTrue((result / "profiling/summary.csv").is_file())
+            self.assertTrue(next((result / "profiling").glob("session-*.jsonl")).is_file())
+            # Both variant commands run on the imported corpus with no generator credentials.
+            common = ("--parent", RUN, "--workspace", local, "--foreground")
+            bins = self.temp / "bins.json"
+            bins.write_text('{"analysis":{"bins":6}}')
+            self.cli("reaggregate", "--run", "six-bins", "--config", bins, *common)
+            derived = local / "runs/six-bins/result"
+            self.assertEqual(read(derived / "conditions.json")["parent_run_id"], RUN)
+            self.assertEqual(sha((derived / "measurements.json").read_bytes()),
+                             sha((result / "measurements.json").read_bytes()))
+            self.assertTrue(all(r["bins"] == 6 for r in read(derived / "tables/summary.json")))
+            self.cli("remeasure", "--run", "reuse-all", *common)
+            remeasured = local / "runs/reuse-all/result"
+            self.assertEqual(read(remeasured / "measurements.json"), read(result / "measurements.json"))
+            self.assertEqual(read(remeasured / "generation/snapshot.json"), read(result / "generation/snapshot.json"))
+            comparison = self.temp / "compared"
+            self.cli("compare", "--left", RUN, "--right", "reuse-all", "--workspace", local, "--output", comparison)
+            self.assertTrue((comparison / "summary.csv").is_file())
+            self.cli("start", "--run", "without-profile", "--dataset", package, "--workspace", self.server,
+                     "--config", self.config, "--synthetic", "--foreground", profile=False)
+            quiet = self.server / "runs/without-profile/result"
+            self.assertEqual(read(quiet / "measurements.json"), read(result / "measurements.json"))
+            self.assertEqual(read(quiet / "tables/summary.json"), read(result / "tables/summary.json"))
             original_archive = sha(archive.read_bytes())
             self.start(package)
             self.assertEqual(sha(archive.read_bytes()), original_archive)

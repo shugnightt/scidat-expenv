@@ -4,10 +4,12 @@ import json
 import re
 import ssl
 import time
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
 from urllib.parse import urlsplit
+
+from pipeline.profiling import span
 
 
 class RequestFailure(RuntimeError):
@@ -73,10 +75,12 @@ class Redup:
                                            timeout=self.config["timeout_seconds"], context=self.tls)
         try:
             path = endpoint.path.rstrip("/") + "/chat/completions"
-            conn.request("POST", path, body=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
-                         headers={"Authorization": "Bearer " + self.key, "Content-Type": "application/json",
-                                  "Accept": "text/event-stream"})
-            response = conn.getresponse()
+            with span("generation.transport.send_request"):
+                conn.request("POST", path, body=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+                             headers={"Authorization": "Bearer " + self.key, "Content-Type": "application/json",
+                                      "Accept": "text/event-stream"})
+            with span("generation.transport.wait_headers"):
+                response = conn.getresponse()
             if response.status != 200:
                 code = public_error_code(response.read(16384))
                 raise RequestFailure("http_response", status=response.status, code=code,
@@ -114,7 +118,12 @@ def consume(transport, payload, source, stage, counters, stop, deadline_seconds)
             "system_fingerprint": None, "provider_response_id": None}
     start = time.monotonic()
     try:
-        with counters.track("requests"), transport.open(payload, source, stage) as chunks, counters.track("streams"):
+        with counters.track("requests"), ExitStack() as stack:
+            # Includes connection, upload and waiting for the response headers/status.
+            with span("generation.transport.open"):
+                chunks = stack.enter_context(transport.open(payload, source, stage))
+            stack.enter_context(counters.track("streams"))
+            stack.enter_context(span("generation.transport.read_stream"))
             for event in chunks:
                 if stop.is_set():
                     raise RequestFailure("session_interrupted", retryable=True)

@@ -2,6 +2,7 @@
 import hashlib
 
 import numpy as np
+from pipeline.profiling import span
 from scipy.cluster.hierarchy import linkage
 from scipy.spatial.distance import cdist, squareform
 
@@ -37,18 +38,20 @@ class Distances:
         n = len(points)
         if dense is None and device.startswith("cuda"):
             import torch
-            self.gpu = torch.as_tensor(points, dtype=torch.float64, device=device)
+            with span("measurement.distances.to_device", device=device, n_points=n):
+                self.gpu = torch.as_tensor(points, dtype=torch.float64, device=device)
         if dense is None and 8 * n**2 <= self.limit:
-            self.dense = np.empty((n, n), dtype=np.float64)
-            for a in range(0, n, self.tile):
-                for b in range(a, n, self.tile):
-                    rows = slice(a, min(n, a + self.tile))
-                    cols = slice(b, min(n, b + self.tile))
-                    block = self.compute(rows, cols)
-                    self.dense[rows, cols] = block
-                    if a != b:
-                        self.dense[cols, rows] = block.T
-            self.dense[np.diag_indices(n)] = 0
+            with span("measurement.distances.dense_build", n_points=n, device=device, tile_size=self.tile):
+                self.dense = np.empty((n, n), dtype=np.float64)
+                for a in range(0, n, self.tile):
+                    for b in range(a, n, self.tile):
+                        rows = slice(a, min(n, a + self.tile))
+                        cols = slice(b, min(n, b + self.tile))
+                        block = self.compute(rows, cols)
+                        self.dense[rows, cols] = block
+                        if a != b:
+                            self.dense[cols, rows] = block.T
+                self.dense[np.diag_indices(n)] = 0
 
     def compute(self, rows, cols):
         if self.gpu is None:
@@ -66,35 +69,38 @@ class Distances:
     def neighbour_indices(self, indices, count):
         """Exact sorted k-NN in a subset. Reuse the complete cloud for MLE."""
         n = len(indices)
-        full = n == len(self.points) and np.array_equal(indices, np.arange(n))
-        if full and self.full_neighbours is not None:
-            d, j = self.full_neighbours
-            if d.shape[1] >= count:
-                return d[:, :count], j[:, :count]
-        best = np.full((n, count), np.inf)
-        neighbours = np.zeros((n, count), dtype=np.intp)
-        def merge(rows, cols, block):
-            d = np.concatenate((best[rows], block), axis=1)
-            j = np.concatenate((neighbours[rows], np.broadcast_to(cols, block.shape)), axis=1)
-            take = np.argpartition(d, count-1, axis=1)[:, :count]
-            best[rows] = np.take_along_axis(d, take, axis=1)
-            neighbours[rows] = np.take_along_axis(j, take, axis=1)
-        for a in range(0, n, self.tile):
-            rows = np.arange(a, min(n, a + self.tile))
-            for b in range(a, n, self.tile):
-                cols = np.arange(b, min(n, b + self.tile))
-                block = self.block(indices[rows], indices[cols])
-                if a == b:
-                    np.fill_diagonal(block, np.inf)
-                merge(rows, cols, block)
-                if a != b:
-                    merge(cols, rows, block.T)
-        order = np.argsort(best, axis=1)
-        best = np.take_along_axis(best, order, axis=1)
-        neighbours = np.take_along_axis(neighbours, order, axis=1)
-        if full:
-            self.full_neighbours = best, neighbours
-        return best, neighbours
+        with span("measurement.neighbours.search", k=count, n_points=n, device=self.device) as labels:
+            full = n == len(self.points) and np.array_equal(indices, np.arange(n))
+            if full and self.full_neighbours is not None:
+                d, j = self.full_neighbours
+                if d.shape[1] >= count:
+                    labels["cache_state"] = "hit"
+                    return d[:, :count], j[:, :count]
+            labels["cache_state"] = "miss"
+            best = np.full((n, count), np.inf)
+            neighbours = np.zeros((n, count), dtype=np.intp)
+            def merge(rows, cols, block):
+                d = np.concatenate((best[rows], block), axis=1)
+                j = np.concatenate((neighbours[rows], np.broadcast_to(cols, block.shape)), axis=1)
+                take = np.argpartition(d, count-1, axis=1)[:, :count]
+                best[rows] = np.take_along_axis(d, take, axis=1)
+                neighbours[rows] = np.take_along_axis(j, take, axis=1)
+            for a in range(0, n, self.tile):
+                rows = np.arange(a, min(n, a + self.tile))
+                for b in range(a, n, self.tile):
+                    cols = np.arange(b, min(n, b + self.tile))
+                    block = self.block(indices[rows], indices[cols])
+                    if a == b:
+                        np.fill_diagonal(block, np.inf)
+                    merge(rows, cols, block)
+                    if a != b:
+                        merge(cols, rows, block.T)
+            order = np.argsort(best, axis=1)
+            best = np.take_along_axis(best, order, axis=1)
+            neighbours = np.take_along_axis(neighbours, order, axis=1)
+            if full:
+                self.full_neighbours = best, neighbours
+            return best, neighbours
 
     def nearest(self, count):
         return self.neighbour_indices(np.arange(len(self.points)), count)[0]
@@ -169,26 +175,32 @@ def phd(distances, cfg, seed, progress=None):
     for index, size in enumerate(sizes):
         energies = []
         repeats = 1 if size == n else cfg["phd_repeats"]
-        for repeat in range(repeats):
-            if progress:
-                progress(operation="global_phd", scale=index+1, scales=len(sizes),
-                         sample_size=int(size), repeat=repeat+1, repeats=repeats)
-            idx = np.arange(n) if size == n else np.sort(rng.choice(n, size, replace=False))
-            energies.append(distances.mst_energy(idx, cfg["phd_alpha"]))
+        with span("measurement.phd.scale", scale=index+1, n_scales=len(sizes),
+                  sample_size=int(size), repeats=repeats, alpha=cfg["phd_alpha"]):
+            for repeat in range(repeats):
+                if progress:
+                    progress(operation="global_phd", scale=index+1, scales=len(sizes),
+                             sample_size=int(size), repeat=repeat+1, repeats=repeats)
+                idx = np.arange(n) if size == n else np.sort(rng.choice(n, size, replace=False))
+                algorithm = "single_linkage" if 8 * len(idx)**2 <= distances.limit else "boruvka"
+                with span("measurement.phd.mst", repeat=repeat+1, mst_algorithm=algorithm,
+                          dense_cache=distances.dense is not None, device=distances.device):
+                    energies.append(distances.mst_energy(idx, cfg["phd_alpha"]))
         info["scales"].append({"n": int(size), "energies": energies})
-    means = np.array([np.mean(s["energies"]) for s in info["scales"]])
-    if not np.all(np.isfinite(means) & (means > 0)):
-        info["reason"] = "nonpositive_phd_energy"
+    with span("measurement.phd.fit", n_points=n, n_scales=len(sizes)):
+        means = np.array([np.mean(s["energies"]) for s in info["scales"]])
+        if not np.all(np.isfinite(means) & (means > 0)):
+            info["reason"] = "nonpositive_phd_energy"
+            return info
+        x, y = np.log(sizes), np.log(means)
+        slope, intercept = np.polyfit(x, y, 1)
+        residual = y - (slope*x + intercept)
+        info.update(slope=float(slope), log_energy_rmse=float(np.sqrt(np.mean(residual**2))))
+        if not np.isfinite(slope) or slope >= 1:
+            info["reason"] = "phd_slope_outside_domain"
+        else:
+            info["value"] = float(cfg["phd_alpha"] / (1.0 - slope))
         return info
-    x, y = np.log(sizes), np.log(means)
-    slope, intercept = np.polyfit(x, y, 1)
-    residual = y - (slope*x + intercept)
-    info.update(slope=float(slope), log_energy_rmse=float(np.sqrt(np.mean(residual**2))))
-    if not np.isfinite(slope) or slope >= 1:
-        info["reason"] = "phd_slope_outside_domain"
-    else:
-        info["value"] = float(cfg["phd_alpha"] / (1.0 - slope))
-    return info
 
 
 def mle(distances, cfg):
@@ -204,11 +216,12 @@ def mle(distances, cfg):
         info["reason"] = "duplicate_points_in_mle_neighbourhood"
         return info
     for k in ks:
-        inverse = np.mean(np.log(neighbours[:, k-1:k] / neighbours[:, :k-1]), axis=1)
-        if np.any(inverse <= 0) or not np.isfinite(inverse).all():
-            info["reason"] = "degenerate_mle_neighbourhood"
-            return info
-        info["by_k"].append({"k": k, "value": float(np.mean(1.0 / inverse))})
+        with span("measurement.mle.aggregate_k", k=k, n_points=n):
+            inverse = np.mean(np.log(neighbours[:, k-1:k] / neighbours[:, :k-1]), axis=1)
+            if np.any(inverse <= 0) or not np.isfinite(inverse).all():
+                info["reason"] = "degenerate_mle_neighbourhood"
+                return info
+            info["by_k"].append({"k": k, "value": float(np.mean(1.0 / inverse))})
     info["value"] = float(np.mean([row["value"] for row in info["by_k"]]))
     return info
 

@@ -15,3 +15,5 @@ __pycache__/
 *.pem
 *.key
 .ipynb_checkpoints/
+.doaid/
+/are-ai-detectors-good-enough.pdf
