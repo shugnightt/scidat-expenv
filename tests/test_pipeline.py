@@ -1,6 +1,7 @@
 """End-to-end offline CLI acceptance. All mutable data lives in temporary workspaces."""
-import csv
+import base64
 import bisect
+import csv
 import hashlib
 import json
 import math
@@ -14,6 +15,7 @@ import tempfile
 import time
 import unittest
 import zipfile
+from urllib.parse import unquote, urlsplit
 
 ROOT = Path(__file__).resolve().parents[1]
 RUN = "cli-technical-check"
@@ -86,11 +88,28 @@ class HTMLTable(HTMLParser):
         self.rows = []
         self.row = []
         self.cell = None
+        self.in_metrics = False
+        self.targets = set()
+        self.links = []
+        self.current_link = None
+        self.images = []
 
     def handle_starttag(self, tag, attrs):
+        attrs = dict(attrs)
+        if "id" in attrs:
+            self.targets.add(attrs["id"])
+        if tag == "a" and "href" in attrs:
+            self.current_link = attrs["href"]
+            self.links.append(attrs["href"])
+        if tag == "img" and "src" in attrs:
+            self.images.append((self.current_link, attrs["src"]))
+        if tag == "table":
+            self.in_metrics = attrs.get("id") == "metrics"
+        if not self.in_metrics:
+            return
         if tag == "tr":
             self.row = []
-        elif tag == "td":
+        elif tag == "td" or tag == "th" and attrs.get("scope") == "row":
             self.cell = ""
 
     def handle_data(self, data):
@@ -98,14 +117,68 @@ class HTMLTable(HTMLParser):
             self.cell += data
 
     def handle_endtag(self, tag):
-        if tag == "td":
-            self.row.append(self.cell)
+        if tag == "a":
+            self.current_link = None
+        if not self.in_metrics:
+            return
+        if tag in ("td", "th") and self.cell is not None:
+            self.row.append(self.cell.strip())
             self.cell = None
         elif tag == "tr" and self.row:
             self.rows.append(self.row)
+        elif tag == "table":
+            self.in_metrics = False
 
 
 class PipelineTest(unittest.TestCase):
+    def assert_report_files(self, folder, summary):
+        page = HTMLTable()
+        page.feed((folder / "report.html").read_text(encoding="utf-8"))
+        page.close()
+        self.assertIn("metrics", page.targets)
+        urls = [urlsplit(url) for url in page.links]
+        for url in urls:
+            if url.scheme in ("http", "https", "data"):
+                continue
+            self.assertFalse(url.scheme or url.netloc, url.geturl())
+            if url.path:
+                ref = Path(unquote(url.path))
+                self.assertFalse(ref.is_absolute(), url.path)
+                self.assertTrue((folder / ref).is_file(), f"Broken link in {folder}: {url.path}")
+            elif url.fragment:
+                self.assertIn(unquote(url.fragment), page.targets)
+
+        charts = ("tts-distributions.svg", "phd-distributions.svg", "mle-distributions.svg",
+                  "semantic-shifts.svg", "document-lengths.svg")
+        linked_names = {Path(unquote(url.path)).name for url in urls if not url.scheme}
+        self.assertCountEqual([href for href, _ in page.images], charts)
+        for chart, source in page.images:
+            header, payload = source.split(",", 1)
+            self.assertEqual(header, "data:image/svg+xml;base64")
+            svg = (folder / chart).read_bytes()
+            self.assertIn(b"<svg", svg)
+            self.assertEqual(base64.b64decode(payload, validate=True), svg, chart)
+        json_name, csv_name = "target-comparison.json", "target-comparison.csv"
+        self.assertTrue({json_name, csv_name}.issubset(linked_names))
+        targets = read(folder / json_name)
+        observed = next(row for row in summary if row["scope"] == "ALL")
+        limits = {"kltts": 0.019, "delta_shift": 0.0945, "klshuffle": 0.794}
+        projected = {r["metric"]: r for r in csv_rows(folder / csv_name)}
+        self.assertEqual({r["metric"] for r in targets["rows"]}, set(limits))
+        self.assertEqual(set(projected), set(limits))
+        for row in targets["rows"]:
+            key = row["metric"]
+            value = observed[key]
+            compared = abs(value) if key == "delta_shift" else value
+            self.assertEqual(row["scope"], "ALL")
+            self.assertEqual(row["observed"], value)
+            self.assertEqual(row["compared"], compared)
+            self.assertEqual(row["limit"], limits[key])
+            self.assertAlmostEqual(row["gap"], compared - limits[key])
+            self.assertEqual(row["pass"], compared <= limits[key])
+            self.assertAlmostEqual(float(projected[key]["gap"]), row["gap"])
+        return page
+
     def cli(self, *args, success=True, profile=True):
         env = {**os.environ, "PYTHONDONTWRITEBYTECODE": "1", "MPLCONFIGDIR": str(self.temp / "mpl"),
                "PYTHONIOENCODING": "utf-8", "SCIDAT_PROFILE": "1" if profile else "0"}
@@ -202,10 +275,7 @@ class PipelineTest(unittest.TestCase):
                     self.assertAlmostEqual(float(saved["value"]), window["value"])
                 else:
                     self.assertEqual(saved["value"], "")
-        table = HTMLTable()
-        table.feed((result / "report.html").read_text(encoding="utf-8"))
-        chart = (result / "tts-distributions.svg").read_text(encoding="utf-8")
-        self.assertIn("<svg", chart)
+        table = self.assert_report_files(result, summary)
         expected_html = []
         for row, csv_row in zip(summary, summary_csv):
             scope = row["scope"]
@@ -270,6 +340,20 @@ class PipelineTest(unittest.TestCase):
             self.assert_machine_results(result)
             self.assertTrue((result / "profiling/summary.csv").is_file())
             self.assertTrue(next((result / "profiling").glob("session-*.jsonl")).is_file())
+            # The derived reader view may be regenerated without changing the imported evidence.
+            manifest_path = result.parent / "archive-manifest.json"
+            original_manifest = manifest_path.read_bytes()
+            original_receipt = (result.parent / "receipt.json").read_bytes()
+            original_archive = sha(archive.read_bytes())
+            self.cli("report", "--run", RUN, "--workspace", local)
+            self.assert_report_files(result.parent / "report", read(result / "tables/summary.json"))
+            self.assertEqual(manifest_path.read_bytes(), original_manifest)
+            self.assertEqual((result.parent / "receipt.json").read_bytes(), original_receipt)
+            self.assertEqual(sha(archive.read_bytes()), original_archive)
+            self.assertEqual(
+                {p.relative_to(result).as_posix(): sha(p.read_bytes()) for p in result.rglob("*") if p.is_file()},
+                {r["path"]: r["sha256"] for r in json.loads(original_manifest)["files"]},
+            )
             # Both variant commands run on the imported corpus with no generator credentials.
             common = ("--parent", RUN, "--workspace", local, "--foreground")
             bins = self.temp / "bins.json"
@@ -292,7 +376,6 @@ class PipelineTest(unittest.TestCase):
             quiet = self.server / "runs/without-profile/result"
             self.assertEqual(read(quiet / "measurements.json"), read(result / "measurements.json"))
             self.assertEqual(read(quiet / "tables/summary.json"), read(result / "tables/summary.json"))
-            original_archive = sha(archive.read_bytes())
             self.start(package)
             self.assertEqual(sha(archive.read_bytes()), original_archive)
             self.cli("import", archive, "--workspace", local)

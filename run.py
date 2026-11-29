@@ -49,6 +49,8 @@ def parser():
     inspect.add_argument("--run", required=True, metavar="ID")
     bring = commands.add_parser("import", help="Проверить и импортировать ZIP из exports")
     bring.add_argument("archive", type=Path)
+    report = commands.add_parser("report", help="Собрать отдельный отчёт из проверенных результатов запуска")
+    report.add_argument("--run", required=True, metavar="ID")
     variants = []
     for name, desc in (("remeasure", "Новые измерения на сохранённых текстах"),
                        ("reaggregate", "Новые агрегаты по готовым измерениям")):
@@ -65,7 +67,7 @@ def parser():
     compare.add_argument("--right", required=True)
     compare.add_argument("--output", required=True, type=Path)
     compare.add_argument("--config", type=Path)
-    for cmd in (launch, inspect, bring, compare, *variants):
+    for cmd in (launch, inspect, bring, report, compare, *variants):
         cmd.add_argument("--workspace", type=Path, default=ROOT, help="Корень runs/ и exports/")
     return p
 
@@ -134,6 +136,17 @@ def main():
         if args.command == "import":
             from pipeline.archive import import_run
             output = import_run(args.archive, args.workspace.resolve() / "runs")
+        elif args.command == "report":
+            from pipeline.report import render
+            from pipeline.variants import parent_run
+            run_id = identifier(args.run)
+            workspace = args.workspace.resolve()
+            with lock(workspace / ".runtime" / ("report-" + run_id + ".lock")):
+                result, _, _, _ = parent_run(workspace, run_id)
+                directory = result.parent / "report"
+                directory.mkdir(exist_ok=True)
+                render(result, output_dir=directory)
+            output = directory / "report.html"
         elif args.command == "compare":
             from pipeline.comparison import compare
             from pipeline.variants import parent_run

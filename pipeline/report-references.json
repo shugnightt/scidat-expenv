@@ -1,0 +1,18 @@
+{
+  "schema_version": 1,
+  "protocol": "scidat-all-targets-v1",
+  "scope": "ALL",
+  "diagnostic_scopes": ["RU", "EN"],
+  "descriptive_metrics": ["kl_h_to_g", "kl_g_to_h", "kl_sum", "jsd", "tv", "wasserstein_tts", "phd", "mle", "tts", "perturbation", "shuffle"],
+  "method": "Рабочие ориентиры SciDat для объединённой выборки ALL — медианы опубликованных значений из таблицы 3 Gritsai и соавторов. Для Δshift сравнивается модуль. Меньшее значение ближе к нулю. RU и EN рассматриваются отдельно для диагностики.",
+  "source_url": "https://arxiv.org/pdf/2410.14677v3#page=6",
+  "protocol_source": "SciDat, docs/RESEARCH_PROTOCOL.md, раздел «Цели, цикл и независимая проверка», строки 135–139.",
+  "protocol_source_sha256": "4d934818c4af35ced112c7ba5563e6597d08bcf03038fe476db0cb33373a013a",
+  "reference_population": "Таблица 3 содержит 18 наборов текстов разных языков и жанров. Для KLTTS в проектную медиану входят все 17 численных значений, включая RuATD и AuTex23 Esp. Для TweepFake значение отсутствует. В разделе 7 авторы указывают на ограничения KLTTS для коротких текстов этих трёх наборов.",
+  "observations_source": "tables/summary.json",
+  "rows": [
+    {"metric": "kltts", "label": "KLTTS", "comparison_transform": "identity", "operator": "<=", "limit": 0.019, "n_reference_values": 17},
+    {"metric": "delta_shift", "label": "|Δshift|", "comparison_transform": "absolute", "operator": "<=", "limit": 0.0945, "n_reference_values": 18},
+    {"metric": "klshuffle", "label": "KLshuffle", "comparison_transform": "identity", "operator": "<=", "limit": 0.794, "n_reference_values": 18}
+  ]
+}

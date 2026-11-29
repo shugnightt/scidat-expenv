@@ -7,6 +7,7 @@ import zipfile
 from time import perf_counter_ns
 
 from .io import canonical, filehash, identifier, lock, read, safe_parts, save
+from .report_charts import CHART_FILES
 
 MANIFEST = "archive-manifest.json"
 
@@ -22,7 +23,8 @@ def build(result, run_id, exports, *, timings=None):
     exports.mkdir(parents=True, exist_ok=True)
     target = exports / (identifier(run_id) + ".zip")
     fixed = {"conditions.json", "execution.json", "input/manifest.json", "cohort.json", "measurements.json",
-             "measurement-checkpoints/method.json", "report.html", "tts-distributions.svg", "generation/snapshot.json"}
+             "measurement-checkpoints/method.json", "report.html", "generation/snapshot.json",
+             "target-comparison.json", "target-comparison.csv", *CHART_FILES}
     fixed.update("tables/" + s for s in ("summary.json", "summary.csv", "memberships.csv", "windows.csv",
                                          "histogram.csv", "documents.csv"))
     if read(result / 'conditions.json').get('profiling') is True:
