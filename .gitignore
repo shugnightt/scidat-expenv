@@ -17,3 +17,5 @@ __pycache__/
 .ipynb_checkpoints/
 .doaid/
 /are-ai-detectors-good-enough.pdf
+/reproduction-data/
+/reproduction-runs/

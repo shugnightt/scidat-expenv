@@ -1,0 +1,19 @@
+dataset,name,kl_tts,phd_human_mean,phd_human_std,phd_machine_mean,phd_machine_std,delta_shift,kl_shuffle,kl_tts_style,delta_style,shuffle_style
+gpt2,GPT-2,0.014,9.23,1.98,10.27,1.84,0.084,1.255,bold,,
+hc3,HC3,0.053,8.76,1.83,7.38,1.05,0.264,1.167,,,
+ghostbuster,GhostBuster,0.053,9.84,1.18,9.76,1.15,0.024,0.359,,bold,bold
+mgtbench,MGTBench,0.043,8.77,1.31,9.97,1.02,0.031,0.421,,bold,bold
+mage,MAGE,0.011,9.8,2.14,9.38,3.04,0.094,0.310,bold,,bold
+m4,M4,0.036,7.26,1.99,8.59,1.4,0.107,0.483,,,bold
+outfox,OutFox,0.025,8.96,1.21,11.48,1.13,0.095,0.237,,,bold
+tweepfake,TweepFake,,9.02,3.19,8.12,4.02,0.116,1.001,dash,,
+semeval24-mono,SemEval24 Mono,0.012,9.11,1.19,9.41,1.2,0.191,2.576,bold,,
+semeval24-multi,SemEval24 Multi,0.001,9.65,1.81,9.42,1.44,0.059,2.046,bold,,
+ruatd,RuATD,0.007,7.33,1.4,7.46,1.41,0.315,14.028,underline,,
+dagpap22,DAGPap22,0.083,8.35,1.33,7.48,2.01,0.039,0.472,,bold,bold
+pan24,PAN24,0.053,9.4,1.05,8.52,1.59,0.050,0.331,,bold,bold
+autex23-eng,AuTex23 Eng,0.021,8.07,2.26,8.1,2.68,0.110,4.331,underline,,
+autex23-esp,AuTex23 Esp,0.001,9.16,3.49,9.25,3.26,0.105,1.306,underline,,
+iberautex,IberAuTex,0.012,9.33,2.45,8.47,2.73,0.223,5.516,bold,,
+mgt1-mono,MGT-1 Mono,0.019,9.19,1.75,8.96,2.24,0.031,0.587,bold,bold,
+mgt1-multi,MGT-1 Multi,0.006,8.76,1.85,8.6,2.29,0.027,0.522,bold,bold,

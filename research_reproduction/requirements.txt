@@ -1,0 +1,4 @@
+# Python 3.12, same Linux/CUDA 12.6 environment as the SciDat server pilot.
+-r ../requirements.txt
+jieba==0.42.1
+Janome==0.5.0

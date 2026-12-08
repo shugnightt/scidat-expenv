@@ -14,11 +14,12 @@ ASSETS = json.loads(Path(__file__).with_name("models.json").read_text("utf-8"))
 HF_CACHE = Path(__file__).resolve().parents[1] / ".runtime" / "huggingface" / "hub"
 
 
-def model_directory(asset, *, offline):
+def model_directory(asset, *, offline, cache_dir=None):
     from huggingface_hub import hf_hub_download
     for name, expected in asset["files"].items():
         path = Path(hf_hub_download(asset["repository"], name, revision=asset["revision"],
-                                    cache_dir=HF_CACHE, local_files_only=offline))
+                                    cache_dir=HF_CACHE if cache_dir is None else cache_dir,
+                                    local_files_only=offline))
         with path.open("rb") as stream:
             if hashlib.file_digest(stream, "sha256").hexdigest() != expected:
                 raise ValueError(f"Model asset checksum mismatch: {asset['repository']}/{name}")
@@ -85,7 +86,8 @@ class Live:
 
         asset = ASSETS[role]
         with span("measurement.model.resolve_verify", repository=asset["repository"]):
-            directory = model_directory(asset, offline=cfg["offline_models"])
+            directory = model_directory(asset, offline=cfg["offline_models"],
+                                        cache_dir=cfg.get("model_cache"))
         with span("measurement.model.tokenizer_load"):
             self.tok = AutoTokenizer.from_pretrained(directory, local_files_only=True, use_fast=True)
         if not self.tok.is_fast:
@@ -105,9 +107,17 @@ class Live:
         limit = min(self.tok.model_max_length, max_positions)
         if cfg["context_length"] > limit:
             raise ValueError(f"Requested {cfg['context_length']} positions; model permits {limit}")
-        probe = self.tok.build_inputs_with_special_tokens([-1])
-        self.prefix = probe.index(-1)
-        self.capacity = cfg["context_length"] - (len(probe) - 1)
+        # Read the single-sequence template from the pinned fast tokenizer. The
+        # older build_inputs_with_special_tokens helper was removed in HF v5.
+        probe = self.tok("template", add_special_tokens=True, return_special_tokens_mask=True)
+        mask = probe["special_tokens_mask"]
+        self.prefix = mask.index(0)
+        stop = len(mask) - mask[::-1].index(0)
+        if any(mask[self.prefix:stop]):
+            raise ValueError("Pinned encoder requires contiguous content-token positions")
+        self.leading_ids = probe["input_ids"][:self.prefix]
+        self.trailing_ids = probe["input_ids"][stop:]
+        self.capacity = cfg["context_length"] - len(self.leading_ids) - len(self.trailing_ids)
         self.cfg = cfg
 
     def tokenize(self, text):
@@ -124,7 +134,7 @@ class Live:
                 with span("measurement.encoder.batch", device=self.device, block_count=len(batch),
                           batch_index=i // size, context_start=batch[0][0], context_end=batch[-1][1]):
                     with span("measurement.encoder.pack"):
-                        sequences = [self.tok.build_inputs_with_special_tokens(ids[a:b]) for a, b, _, _ in batch]
+                        sequences = [self.leading_ids + ids[a:b] + self.trailing_ids for a, b, _, _ in batch]
                         width = max(map(len, sequences))
                         padded = [row + [self.tok.pad_token_id]*(width-len(row)) for row in sequences]
                         # IDs equal to PAD may themselves occur as literal text.
