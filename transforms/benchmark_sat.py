@@ -99,6 +99,33 @@ def historical_cost(result):
             "other_measured_stages_s": sum(stages.values()) - sum(sat.values())}
 
 
+def memory_profile(result, output, root, profile, frozen_panel):
+    """Run each requested memory measurement in its own fresh OS process."""
+    import resource
+    import torch
+    frozen = read(frozen_panel)
+    if output.exists() or frozen["profiles"][profile] != assets_for(profile):
+        raise ValueError("Use a new memory output and the same model assets as the frozen panel")
+    rows = frozen["rows"]
+    texts = load_texts(rows, result)
+    runtime = runtime_identity("cuda")
+    if runtime != frozen["runtime"]:
+        raise ValueError("Memory check requires the benchmark hardware and package versions")
+    gpu_before = torch.cuda.memory_allocated()
+    torch.cuda.reset_peak_memory_stats()
+    with segmenter("cuda", root=root, profile=profile) as split:
+        for row in rows:
+            text = texts[row["sha256"]]
+            original_spans(text, split(text))
+        torch.cuda.synchronize()
+        observed = {"profile": profile, "panel_sha256": filehash(frozen_panel), "documents": len(rows),
+                    "runtime": runtime, "peak_process_rss_bytes": resource.getrusage(resource.RUSAGE_SELF).ru_maxrss * 1024,
+                    "cuda_peak_allocated_bytes": torch.cuda.max_memory_allocated(), "cuda_before_bytes": gpu_before,
+                    "cuda_peak_reserved_bytes": torch.cuda.max_memory_reserved()}
+    save(output, observed)
+    return observed
+
+
 def run(result, output, root, repeats, gold_path=None):
     import resource
     import torch
@@ -187,5 +214,11 @@ if __name__ == "__main__":
     cli.add_argument("--root", type=Path, default=RUNTIME)
     cli.add_argument("--repeats", type=int, default=5)
     cli.add_argument("--gold", type=Path)
+    cli.add_argument("--memory-profile", choices=PROFILES, help="Measure the isolated memory peak of one model")
+    cli.add_argument("--panel", type=Path, help="panel.json from the alternating timing run")
     args = cli.parse_args()
-    print(json.dumps(run(args.result, args.output, args.root, args.repeats, args.gold), indent=2))
+    if bool(args.memory_profile) != bool(args.panel):
+        cli.error("--memory-profile and --panel must be supplied together")
+    result = (memory_profile(args.result, args.output, args.root, args.memory_profile, args.panel)
+              if args.memory_profile else run(args.result, args.output, args.root, args.repeats, args.gold))
+    print(json.dumps(result, indent=2))

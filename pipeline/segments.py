@@ -26,13 +26,18 @@ ARCHIVE_MANIFEST = "segment-archive-manifest.json"
 ZIP_NAME = "segments.zip"
 
 
-def parameters(synthetic, device):
+def segmenter_spec(synthetic, device):
     if synthetic:
-        model = {"profile": FIXTURE, "punctuation": ".!?", "tokenizer": None, "device": "cpu"}
-    else:
-        from transforms.sat import assets_for
-        model = {"profile": PROFILE, "resources": assets_for(PROFILE), "device": device,
-                 "predict_proba_stride": 64}
+        return {"profile": FIXTURE, "punctuation": ".!?", "tokenizer": None, "device": "cpu"}
+    from transforms.sat import assets_for
+    if device not in ("cpu", "cuda"):
+        raise ValueError("Неизвестное устройство сегментатора")
+    return {"profile": PROFILE, "resources": assets_for(PROFILE), "device": device,
+            "predict_proba_stride": 64}
+
+
+def parameters(synthetic, device):
+    model = segmenter_spec(synthetic, device)
     files = ("pipeline/segments.py", "pipeline/segment_source.py", "transforms/sat.py")
     return {"algorithm": "first-confirmed-content-end-v1", "strict_min_chars": MINIMUM,
             "coordinates": "zero-based half-open Unicode code points", "cohort": COHORT,
@@ -256,9 +261,16 @@ def verify_release(directory, parent, docs, *, expected_id=None, expected_params
         if expected_params is not None:
             same(params, expected_params, "Параметры изменились, требуется новый segmentation_id")
         model = params["segmenter"]
-        if model["profile"] not in (PROFILE, FIXTURE) or (
-                model["profile"] == FIXTURE and parent.conditions["synthetic"] is not True):
+        if not isinstance(model, dict) or model.get("profile") not in (PROFILE, FIXTURE):
+            raise ValueError("Неизвестный профиль сегментатора")
+        fixture = model["profile"] == FIXTURE
+        if fixture and parent.conditions["synthetic"] is not True:
             raise ValueError("Профиль сегментатора не соответствует родительскому корпусу")
+        same(model, segmenter_spec(fixture, model.get("device")),
+             "Ресурсы или параметры сегментатора отличаются от зарегистрированного профиля")
+        runtime = passport["runtime"]
+        if (runtime.get("test_fixture", False) is not fixture or runtime.get("device") != model["device"]):
+            raise ValueError("Профиль сегментатора не соответствует сохранённым условиям выполнения")
         hashes = {i["path"]: i["sha256"] for i in manifest["files"] if i["path"] != "passport.json"}
         same(passport["output_sha256"], hashes, "Паспорт содержит другие хеши выпуска")
         summary = audit_rows(archive, parent, docs, sid)

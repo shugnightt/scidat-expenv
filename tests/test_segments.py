@@ -1,4 +1,5 @@
 import csv
+from copy import deepcopy
 import io
 import json
 from pathlib import Path
@@ -67,6 +68,42 @@ def parent_zip(root, run_id="parent-1", *, en_short=False):
 
 
 class SegmentTests(unittest.TestCase):
+    def test_standalone_verification_compares_registered_segmenter(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            with open_parent(parent_zip(root)) as parent:
+                docs = documents(parent)
+                expected = create(parent, docs, "cuts", root, parameters(True, "cpu"))
+                release = root / "exports/segments/cuts"
+                self.assertEqual(verify_release(release, parent, docs), expected)
+                path = release / ZIP_NAME
+                with zipfile.ZipFile(path) as archive:
+                    for name in FILES:
+                        (root / name).write_bytes(archive.read(name))
+                passport = read(root / "passport.json")
+                live = deepcopy(parameters(False, "cpu")["segmenter"])
+                altered_weights = deepcopy(live)
+                altered_weights["resources"]["assets"][0]["files"]["model.safetensors"]["sha256"] = "0"*64
+                altered_tokenizer = deepcopy(live)
+                altered_tokenizer["resources"]["assets"][1]["revision"] = "a"*40
+                fixture = passport["parameters"]["segmenter"]
+                cases = [(altered_weights, {"device":"cpu"}, "зарегистрированного профиля"),
+                         (altered_tokenizer, {"device":"cpu"}, "зарегистрированного профиля"),
+                         ({**live, "predict_proba_stride": 32}, {"device":"cpu"}, "зарегистрированного профиля"),
+                         ({**fixture, "punctuation":"."}, passport["runtime"], "зарегистрированного профиля"),
+                         (live, passport["runtime"], "условиям выполнения")]
+                for model, runtime, error in cases:
+                    with self.subTest(error=error, profile=model["profile"]):
+                        changed = {**passport, "runtime":runtime,
+                                   "parameters":{**passport["parameters"], "segmenter":model}}
+                        changed["parameters_sha256"] = digest(changed["parameters"])
+                        save(root / "passport.json", changed)
+                        path.unlink()
+                        manifest = build_zip(root, path, "cuts")
+                        save(release / "receipt.json", receipt_for(path, manifest, changed))
+                        with self.assertRaisesRegex(ValueError, error):
+                            verify_release(release, parent, docs)
+
     def test_strict_minimum_unicode_tail_and_minimality(self):
         def segment(text, ends=None):
             doc = {"parent_document_id": "doc", "source_id": "s", "source_group_id": "g",
