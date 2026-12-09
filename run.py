@@ -38,6 +38,8 @@ def runtime_environment(read_key):
 def parser():
     p = argparse.ArgumentParser(description="SciDat — управление итерацией")
     commands = p.add_subparsers(dest="command", required=True)
+    from pipeline.segments import add_commands
+    add_commands(commands, ROOT)
     launch = commands.add_parser("start", help="Начать или продолжить итерацию в фоне")
     launch.add_argument("--dataset", type=Path, required=True, help="Каталог с manifest.json")
     launch.add_argument("--run", required=True, metavar="ID")
@@ -62,12 +64,16 @@ def parser():
         cmd.add_argument("--ticket", help=argparse.SUPPRESS)
         cmd.set_defaults(synthetic=False)
         variants.append(cmd)
-    compare = commands.add_parser("compare", help="Сравнить итерации на общих исходниках и корзинах")
-    compare.add_argument("--left", required=True)
-    compare.add_argument("--right", required=True)
-    compare.add_argument("--output", required=True, type=Path)
-    compare.add_argument("--config", type=Path)
-    for cmd in (launch, inspect, bring, report, compare, *variants):
+    comparisons = []
+    for name, description in (("compare", "Сравнить итерации с одинаковым методом"),
+                              ("compare-methods", "Сопоставить методы на двух идентичных статьях каждой пары")):
+        compare = commands.add_parser(name, help=description)
+        compare.add_argument("--left", required=True)
+        compare.add_argument("--right", required=True)
+        compare.add_argument("--output", required=True, type=Path)
+        compare.add_argument("--config", type=Path)
+        comparisons.append(compare)
+    for cmd in (launch, inspect, bring, report, *comparisons, *variants):
         cmd.add_argument("--workspace", type=Path, default=ROOT, help="Корень runs/ и exports/")
     return p
 
@@ -133,7 +139,10 @@ def main():
     args = parser().parse_args()
     try:
         runtime_environment(args.command == "start" and not args.synthetic)
-        if args.command == "import":
+        if args.command in ("segment", "verify-segments"):
+            from pipeline.segments import execute
+            output = execute(args)
+        elif args.command == "import":
             from pipeline.archive import import_run
             output = import_run(args.archive, args.workspace.resolve() / "runs")
         elif args.command == "report":
@@ -147,12 +156,13 @@ def main():
                 directory.mkdir(exist_ok=True)
                 render(result, output_dir=directory)
             output = directory / "report.html"
-        elif args.command == "compare":
+        elif args.command in ("compare", "compare-methods"):
             from pipeline.comparison import compare
             from pipeline.variants import parent_run
             left = parent_run(args.workspace, args.left)[0]
             right = parent_run(args.workspace, args.right)[0]
-            compare(left, right, args.output, read(args.config) if args.config else None)
+            compare(left, right, args.output, read(args.config) if args.config else None,
+                    frozen_methods=args.command == "compare-methods")
             output = args.output.resolve()
         elif args.command == "status":
             output = state(args)

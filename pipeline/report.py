@@ -104,13 +104,15 @@ def html_table(headers, rows, title, *, table_id=None):
 
 def target_section(comparison, output):
     status_names = {"met": "В пределах цели", "above": "Выше цели", "unavailable": "Нет оценки"}
+    status_names.update(passed="В пределах цели", exceeded="Выше цели", incomparable="Несопоставимо",
+                        observation_unavailable="Оценка недоступна", threshold_unavailable="Ориентир недоступен")
     cells = []
     for row in comparison["rows"]:
         state = row["status"]
         badge = f'<span class="status {escape(state)}">{status_names[state]}</span>'
         if row["reason"]:
             badge += f'<br><small>{escape(REASONS.get(row["reason"], row["reason"]))}</small>'
-        cells.append((escape(row["label"]), value(row["compared"]), "≤ " + value(row["limit"]),
+        cells.append((escape(row["label"]), value(row["compared"]), "≤ " + value(row["limit"]) if row["limit"] is not None else "—",
                       value(row["gap"], signed=True), badge))
     targets = html_table(("Метрика", "Получено", "Рабочая цель", "Отклонение от цели", "Результат"),
                          cells, "Сравнение трёх основных метрик с целями", table_id="goals")
@@ -143,6 +145,26 @@ def metric_section(results):
 Прочерк означает, что значение отсутствует.</p>{explanation}</section>"""
 
 
+def controls_section(path, results):
+    profile_file = path / "tables/profile-summary.json"
+    if not profile_file.is_file():
+        return ""
+    histogram = html_table(("Срез", "Пар", "KL_TTS α=0,5", "KL_TTS α=10⁻⁶", "Односторонне пустых корзин",
+                            "Парная KL", "Индексная KL", "P2,5 порядка", "P97,5 порядка"),
+                           ([value(row.get(k)) for k in ("scope","n_pairs","kltts_alpha_05","kltts_alpha_1e_6",
+                             "one_sided_empty_bins","klshuffle","klshuffle_index","klshuffle_index_low",
+                             "klshuffle_index_high")] for row in results), "Сглаживание и порядок")
+    controls = html_table(("Контроль","Профиль","Измерение","Срез","Пар","Среднее H","Среднее G",
+                           "Δ_shift","Парная KL","Индексная KL","Причина пропуска"),
+                          ([value(row[k]) for k in ("control","profile","metric","scope","n_pairs","mean_h",
+                            "mean_g","delta_shift","paired_kl","index_kl","reason")] for row in read(profile_file)),
+                          "Сопоставление на одних статьях")
+    return (f'<section><h2>Чувствительность к сглаживанию и порядку</h2>{histogram}'
+            '<p>Перцентили описывают разброс 128 выравниваний. '
+            'Обе оценки KL_TTS используют одни счётчики.</p>'
+            f'<details><summary>Сдвиги по контрольным профилям на общих парах</summary>{controls}</details></section>')
+
+
 def gallery(charts, path, output):
     figures = []
     for chart in charts:
@@ -165,9 +187,10 @@ def statistics_section(results):
         for metric, label in STAT_LABELS.items():
             cells = [label]
             for origin in ("human", "generated"):
-                cells.extend(value(row.get(f"{metric}_{origin}_{stat}")) for stat in ("mean", "sd", "median"))
+                cells.extend(value(row.get(f"{metric}_{origin}_{stat}")) for stat in ("defined","mean","sd","median","p95","max"))
             data.append(cells)
-        table_html = html_table(("Показатель", "Среднее H", "SD H", "Медиана H", "Среднее G", "SD G", "Медиана G"),
+        table_html = html_table(("Показатель", "n H", "Среднее H", "SD H", "Медиана H", "P95 H", "Максимум H",
+                                 "n G", "Среднее G", "SD G", "Медиана G", "P95 G", "Максимум G"),
                                 data, f"Статистики документов {scope}")
         groups.append(f'<details {"open" if scope == "ALL" else ""}><summary>{scope} · пар {value(row["n_pairs"])}</summary>{table_html}</details>')
     return ('<section id="statistics"><h2>Статистики по статьям</h2>'
@@ -239,7 +262,7 @@ def render(path, output_dir=None):
         with (path / "tables/memberships.csv").open(encoding="utf-8-sig", newline="") as stream:
             members = list(csv.DictReader(stream))
     with span("report.targets"):
-        comparison = target_comparisons(results)
+        comparison = target_comparisons(results, conditions)
         save(output / "target-comparison.json", comparison)
         table(output / "target-comparison.csv", comparison["rows"][0].keys(), comparison["rows"])
         saved_comparison = read(output / "target-comparison.json")
@@ -262,6 +285,11 @@ def render(path, output_dir=None):
         ]
         if conditions.get("profiling"):
             artifacts.append(("profiling/report.html", "Профиль времени и памяти"))
+        for name, label in (("distributions.json","Распределения и выравнивания"),
+                            ("profile-summary.csv","Контрольные профили"), ("profile-memberships.csv","Состав контролей"),
+                            ("profile-alignments.json","Расписание индексных оценок")):
+            if (path / "tables" / name).is_file():
+                artifacts.append(("tables/" + name, label))
         links = "".join(file_link(path / name, output, label) for name, label in artifacts)
         rev = conditions.get("git_head")
         revision = f" · Git <code>{escape(rev[:12])}</code>" if rev else ""
@@ -272,7 +300,7 @@ def render(path, output_dir=None):
 <nav aria-label="Разделы отчёта"><div class="wrap"><a href="#targets">Цели</a><a href="#metrics-section">Метрики</a>
 <a href="#figures">Графики</a><a href="#statistics">Статистики</a><a href="#corpus">Корпус</a><a href="#data">Данные</a></div></nav>
 <main><dl class="summary">{summary}</dl>
-{target_section(saved_comparison, output)}{metric_section(results)}{gallery(charts, path, output)}
+{target_section(saved_comparison, output)}{metric_section(results)}{controls_section(path, results)}{gallery(charts, path, output)}
 {statistics_section(results)}{corpus_section(results, cohort, members)}
 <section id="data"><h2>Данные запуска</h2><div class="card links" style="margin-top:.85rem">{links}</div></section>
 </main></body></html>"""

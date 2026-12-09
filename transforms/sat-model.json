@@ -3,16 +3,16 @@
   "wtpsplit": "2.2.2",
   "assets": [
     {
-      "repo": "segment-any-text/sat-3l-sm",
-      "revision": "137da054051ad9f1eac42025f758db4ac9f22535",
+      "repo": "segment-any-text/sat-12l-sm",
+      "revision": "d70c72a9331b2d5a9e82baad00c64964a23a09bb",
       "files": {
         "config.json": {
-          "bytes": 965,
-          "sha256": "d61498bc239f773126ee794446cdcad88822967e0b02ae7bd070f725c98be791"
+          "bytes": 967,
+          "sha256": "ed9094a56926e0ca1302f6c7ca9b11cf2ea0eced84d0f330ad938cba0fcc6209"
         },
         "model.safetensors": {
-          "bytes": 854658420,
-          "sha256": "3e19cb0e5dbe9790d37d918d7e87880cb6577d497833f0f0627d80ae6ca1fe90"
+          "bytes": 1109839340,
+          "sha256": "95cb71fe2b4faf6f6cd8b2a47b8de0ae4ea33b4fe95e222e1c0d886ce3b08b7f"
         }
       }
     },

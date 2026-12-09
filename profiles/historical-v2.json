@@ -1,0 +1,45 @@
+{
+  "measurement": {
+    "device": "cuda",
+    "offline_models": true,
+    "context_length": 512,
+    "context_margin": 64,
+    "encoder_batch_size": 4,
+    "shift_profiles": [
+      "main"
+    ],
+    "seed_policy": "historical_v2",
+    "phd_estimator": "scidat_full",
+    "notebook_min_points": 40,
+    "tts_width": 100,
+    "tts_stride": 32,
+    "tts_phd_min_points": 40,
+    "tts_workers": 4,
+    "phd_min_points": 24,
+    "phd_scales": 8,
+    "phd_repeats": 3,
+    "phd_alpha": 1.0,
+    "mle_k": [
+      10,
+      15,
+      20
+    ],
+    "distance_dense_mib": 96,
+    "distance_tile": 512,
+    "seed": 42
+  },
+  "analysis": {
+    "bins": 12,
+    "pseudocount": 1e-06,
+    "targets": null,
+    "shuffle_epsilon": 1e-10
+  },
+  "transforms": {
+    "sat_model": "sat-3l-sm",
+    "lexical_profile": "historical_v2",
+    "dose_calibration": null,
+    "seed": 42,
+    "shuffle_fraction": 0.7,
+    "synonym_fraction": 0.7
+  }
+}

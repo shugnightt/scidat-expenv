@@ -82,7 +82,7 @@ def _mle_full_range(ax, groups, pooled, cutoff):
     ax.set_title("Полный диапазон")
     for index, scope in enumerate(SCOPES):
         for origin, side in zip(ORIGINS, (-1, 1)):
-            values = [float(row["mle"]) for row in groups[scope][origin]]
+            values = [float(row["mle"]) for row in groups[scope][origin] if row["mle"] != ""]
             # Horizontal separation carries no numeric value. Preserve document order.
             offset = np.linspace(.07, .31, len(values))
             ax.scatter(index + side * offset, values, color=COLORS[origin], alpha=.7,
@@ -100,7 +100,7 @@ def _mle_full_range(ax, groups, pooled, cutoff):
 def _dimensions(groups, metric):
     import numpy as np
     from matplotlib.figure import Figure
-    pooled = [float(row[metric]) for origin in ORIGINS for row in groups["ALL"][origin]]
+    pooled = [float(row[metric]) for origin in ORIGINS for row in groups["ALL"][origin] if row[metric] != ""]
     std = np.std(pooled, ddof=1) if len(pooled) >= 2 else 0.
     bandwidth = std * len(pooled) ** (-.2) if std else 0.
     detail_limits = None
@@ -121,7 +121,7 @@ def _dimensions(groups, metric):
     densities = []
     for index, scope in enumerate(SCOPES):
         for origin, side in zip(ORIGINS, (-1, 1)):
-            values = np.array([float(row[metric]) for row in groups[scope][origin]])
+            values = np.array([float(row[metric]) for row in groups[scope][origin] if row[metric] != ""])
             if not len(values):
                 continue
             if len(values) >= 3 and np.ptp(values) > 0 and bandwidth > 0:

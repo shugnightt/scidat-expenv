@@ -45,7 +45,7 @@ def materialize(parent, manifest, result, aggregate):
             relative = "provenance/" + manifest["run_id"] + "/" + name
         elif name.startswith(("generation/", "corpus/", "provenance/")) or name == "cohort.json":
             pass
-        elif aggregate and (name.startswith(("transformations/", "measurement-checkpoints/"))
+        elif aggregate and (name.startswith(("transformations/", "measurement-checkpoints/", "sentence-boundaries/"))
                             or name == "measurements.json"):
             pass
         else:

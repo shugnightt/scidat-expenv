@@ -5,13 +5,13 @@ import random
 
 from pipeline.io import filehash, hexdigest, read, safe_parts, save
 from . import shuffle
-from .sat import ASSETS, RUNTIME, asset_dir, original_spans, runtime_identity, segmenter, verify_install
+from .sat import DEFAULT_PROFILE, PROFILES, RUNTIME, assets_for, asset_dir, original_spans, runtime_identity, segmenter, verify_install
 
 
-def download(root):
+def download(root, profile=DEFAULT_PROFILE):
     from huggingface_hub import hf_hub_download
 
-    for asset in ASSETS["assets"]:
+    for asset in assets_for(profile)["assets"]:
         directory = asset_dir(root, asset)
         for name, desc in asset["files"].items():
             path = directory / name
@@ -19,8 +19,8 @@ def download(root):
                 continue
             hf_hub_download(asset["repo"], name, revision=asset["revision"], local_dir=directory,
                             token=False, force_download=path.exists())
-    manifest = verify_install(root)
-    save(root / "manifest.json", manifest)
+    manifest = verify_install(root, profile)
+    save(root / (profile + "-manifest.json"), manifest)
 
 
 def smoke_test(split):
@@ -35,7 +35,7 @@ def verify_reference(split, corpus, review):
     """Repeat actual inference and permutation on every frozen pilot text."""
     corpus = corpus.resolve(strict=True)
     frozen = read(review / "sat-3l-sm-boundaries.json")
-    if frozen["revision"] != ASSETS["assets"][0]["revision"]:
+    if frozen["revision"] != assets_for("sat-3l-sm")["assets"][0]["revision"]:
         raise ValueError("The reference belongs to a different model revision")
     expected_shuffles = {(r["source_id"], r["origin"]): r for r in
                          read(review / "klshuffle-comparison.json")["documents"] if r["model"] == "sat-3l-sm"}
@@ -61,6 +61,7 @@ def verify_reference(split, corpus, review):
 
 def main():
     commands = argparse.ArgumentParser(description=__doc__)
+    commands.add_argument("--model", choices=PROFILES, default=DEFAULT_PROFILE)
     commands.add_argument("--download", action="store_true", help="Fetch any missing or changed pinned files")
     commands.add_argument("--smoke-test", action="store_true", help="Run offline RU and EN segmentation")
     commands.add_argument("--device", choices=("auto", "cpu", "cuda"), default="auto")
@@ -70,18 +71,20 @@ def main():
     if (args.reference is None) != (args.corpus is None):
         commands.error("--reference and --corpus must be supplied together")
     if args.download:
-        download(RUNTIME)
+        download(RUNTIME, args.model)
     elif not (args.smoke_test or args.reference):
-        verify_install(RUNTIME)
+        verify_install(RUNTIME, args.model)
     if args.smoke_test or args.reference:
         device = runtime_identity(args.device)["device"]
-        with segmenter(device) as split:
+        if args.reference and args.model != "sat-3l-sm":
+            commands.error("The frozen 3L reference requires --model sat-3l-sm")
+        with segmenter(device, profile=args.model) as split:
             if args.smoke_test:
                 smoke_test(split)
                 print(f"RU/EN SaT cold inference OK ({device})")
             if args.reference:
                 print("Frozen documents verified:", verify_reference(split, args.corpus, args.reference))
-    print("Verified SaT model and tokenizer:", *(asset["revision"] for asset in ASSETS["assets"]))
+    print("Verified SaT model and tokenizer:", *(asset["revision"] for asset in assets_for(args.model)["assets"]))
 
 
 if __name__ == "__main__":

@@ -240,6 +240,10 @@ def _semeval(slug, root):
     parts = [("train", f"subtaskA_train_{track}.jsonl"), ("validation", f"subtaskA_dev_{track}.jsonl"),
              ("test", f"subtaskA_{track}.jsonl")]
     for split, path in _parts(root, parts):
+        supplemental = root / "additional_information" / path.name
+        rows = stream_jsonl(path)
+        if split == "test" and track == "multilingual" and supplemental.is_file():
+            rows = _semeval_languages(rows, stream_jsonl(supplemental))
         gold_path = root / f"subtaskA_{track}_gold.jsonl"
         gold = {}
         if split == "test" and gold_path.exists():
@@ -249,7 +253,7 @@ def _semeval(slug, root):
                     raise ValueError(f"Duplicate gold ID {key}")
                 gold[key] = _binary(answer["label"])
         join = split == "test" and gold_path.exists()
-        for row in stream_jsonl(path):
+        for row in rows:
             key = row["id"]
             if type(key) not in (str, int) or not str(key).strip():
                 raise ValueError("SemEval requires a nonempty native ID")
@@ -269,6 +273,18 @@ def _semeval(slug, root):
             yield _row(key, row["text"], label, split, lang, source=row.get("source"))
         if gold:
             raise ValueError(f"{path}: unmatched gold IDs")
+
+
+def _semeval_languages(records, metadata):
+    domain_languages = {"outfox":"en","italian":"it","german":"de","arabic":"ar"}
+    for row, other in zip(records, metadata, strict=True):
+        if (row["text"] != other["text"] or row["label"] != other["label"]
+                or "id" in other and str(other["id"]) != str(row["id"])):
+            raise ValueError("SemEval official supplemental text or gold mismatch")
+        lang = domain_languages.get(other["domain"])
+        if not lang or row.get("language",lang) != lang:
+            raise ValueError("Unexpected SemEval supplemental language")
+        yield {**row, "language":lang, "source":other["domain"]}
 
 
 _READERS = {"gpt2": _gpt2, "hc3": _hc3, "ghostbuster": _ghostbuster, "mgtbench": _mgtbench,

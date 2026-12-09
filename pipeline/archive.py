@@ -27,6 +27,8 @@ def build(result, run_id, exports, *, timings=None):
              "target-comparison.json", "target-comparison.csv", *CHART_FILES}
     fixed.update("tables/" + s for s in ("summary.json", "summary.csv", "memberships.csv", "windows.csv",
                                          "histogram.csv", "documents.csv"))
+    fixed.update("tables/" + name for name in ("distributions.json", "profile-summary.csv",
+                 "profile-summary.json", "profile-memberships.csv", "profile-alignments.json"))
     if read(result / 'conditions.json').get('profiling') is True:
         fixed.update(PROFILE_SUMMARIES)
         journals = {x.relative_to(result).as_posix() for x in (result / 'profiling').glob('session-*.jsonl')}
@@ -37,6 +39,8 @@ def build(result, run_id, exports, *, timings=None):
     for area in ("measurement-checkpoints", "provenance"):
         fixed.update(p.relative_to(result).as_posix() for p in (result / area).rglob("*") if p.is_file()
                      and not p.name.startswith(".") and p.suffix in (".py", ".json", ".sh", ".txt"))
+    fixed.update(p.relative_to(result).as_posix() for p in (result / "sentence-boundaries").glob("*.json")
+                 if re.fullmatch(r"[a-f0-9]{64}\.json", p.name))
     fixed.update("implementation/" + name for name in read(result / "conditions.json")["implementation"])
     fixed.update("input/" + s["path"] for s in read(result / "input/manifest.json")["documents"])
     fixed.update(s["article_path"] for s in read(result / "cohort.json") if s["article_path"])
@@ -127,6 +131,15 @@ def verify(z, out=None):
     return manifest
 
 
+def import_confirmation(manifest, receipt):
+    """Bind the files checked at import to the validated exterior receipt."""
+    from .io import hexdigest
+    return {"schema_version": 1, "boundary": "verified_receipt_import",
+            "run_id": manifest["run_id"], "archive_sha256": receipt["sha256"],
+            "archive_size": receipt["size"], "manifest_sha256": hexdigest(canonical(manifest)),
+            "receipt_sha256": hexdigest(canonical(receipt))}
+
+
 def import_run(path, runs):
     runs.mkdir(parents=True, exist_ok=True)
     with zipfile.ZipFile(path) as z, tempfile.TemporaryDirectory(dir=runs) as tmp:
@@ -138,10 +151,12 @@ def import_run(path, runs):
         receipt = None
         if receipt_path.is_file():
             receipt = read(receipt_path)
-            if (receipt.get("run_id") != manifest["run_id"] or receipt.get("size") != path.stat().st_size
+            if (receipt.get("boundary") != "verified_archive_ready" or receipt.get("run_id") != manifest["run_id"]
+                    or type(receipt.get("size")) is not int or receipt["size"] != path.stat().st_size
                     or receipt.get("sha256") != filehash(path)):
                 raise ValueError("Квитанция не соответствует итоговому архиву")
             save(incoming / "receipt.json", receipt)
+            save(incoming / "import-verification.json", import_confirmation(manifest, receipt))
         dest = runs / manifest["run_id"]
         with lock(runs.parent / ".runtime" / ("import-" + dest.name + ".lock")):
             if dest.exists():
@@ -155,6 +170,7 @@ def import_run(path, runs):
                         if existing.exists() and read(existing) != receipt:
                             raise ValueError("Локальная квитанция отличается от полученной")
                         save(existing, receipt)
+                        save(dest / "import-verification.json", import_confirmation(manifest, receipt))
                     return dest
                 raise FileExistsError(f"Идентификатор уже занят: {dest}")
             incoming.rename(dest)

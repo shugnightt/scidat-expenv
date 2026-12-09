@@ -208,21 +208,27 @@ def mle(distances, cfg):
     ks = cfg["mle_k"]
     n = len(distances.points)
     info = {"n_points": n, "k": ks, "by_k": [], "value": None, "reason": None}
-    if n <= max(ks):
-        info["reason"] = "insufficient_mle_neighbours"
-        return info
-    neighbours = distances.nearest(max(ks))
-    if np.any(neighbours[:, 0] <= 0):
-        info["reason"] = "duplicate_points_in_mle_neighbourhood"
-        return info
+    available = [k for k in ks if k < n]
+    neighbours = distances.nearest(max(available)) if available else None
+    duplicates = neighbours is not None and np.any(neighbours[:, 0] <= 0)
     for k in ks:
+        value = reason = None
         with span("measurement.mle.aggregate_k", k=k, n_points=n):
-            inverse = np.mean(np.log(neighbours[:, k-1:k] / neighbours[:, :k-1]), axis=1)
-            if np.any(inverse <= 0) or not np.isfinite(inverse).all():
-                info["reason"] = "degenerate_mle_neighbourhood"
-                return info
-            info["by_k"].append({"k": k, "value": float(np.mean(1.0 / inverse))})
-    info["value"] = float(np.mean([row["value"] for row in info["by_k"]]))
+            if k >= n:
+                reason = "insufficient_mle_neighbours"
+            elif duplicates:
+                reason = "duplicate_points_in_mle_neighbourhood"
+            else:
+                inverse = np.mean(np.log(neighbours[:, k-1:k] / neighbours[:, :k-1]), axis=1)
+                if np.any(inverse <= 0) or not np.isfinite(inverse).all():
+                    reason = "degenerate_mle_neighbourhood"
+                else:
+                    value = float(np.mean(1.0 / inverse))
+            info["by_k"].append({"k": k, "value": value, "reason": reason})
+            if reason and not info["reason"]:
+                info["reason"] = reason
+    if not info["reason"]:
+        info["value"] = float(np.mean([row["value"] for row in info["by_k"]]))
     return info
 
 

@@ -131,7 +131,7 @@ class ShiftEngine:
                 device = self.options.get("device", "auto")
                 if device == "auto":
                     device = "cuda" if torch.cuda.is_available() else "cpu"
-                self.split = self.stack.enter_context(segmenter(device))
+                self.split = self.stack.enter_context(segmenter(device, profile="sat-3l-sm"))
         return original_spans(text, self.split(text))
 
     def measure(self, text, language, seed, metrics):

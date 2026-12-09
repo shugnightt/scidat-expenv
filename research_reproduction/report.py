@@ -391,6 +391,9 @@ def build_report(run_dir):
 
 def _render(run, output):
     summary, config = read(run / "summary.json"), read(run / "config.json")
+    if summary.get("schema")==2:
+        from .benchmark_report import render
+        return render(run,output)
     datasets = summary["datasets"]
     refs = _reference("table3.csv") + _reference("llmtrace-table2.csv")
     names = {r["dataset"]: r["name"] for r in refs}

@@ -18,7 +18,7 @@ def default_config():
     distributions = json.loads((_ROOT / "pipeline/analysis-defaults.json").read_text("utf-8"))
     return {"phd_estimator": "scidat_full", "notebook_min_points": 40,
             **{k: measurements[k] for k in _PARAMETERS},
-            **{k: distributions[k] for k in ("bins", "pseudocount")}}
+            "bins": distributions["bins"], "pseudocount": 1e-6}
 
 
 def _validate(cfg):

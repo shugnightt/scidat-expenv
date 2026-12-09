@@ -7,7 +7,7 @@ from pathlib import Path
 
 import numpy as np
 from scipy.special import rel_entr
-from scipy.stats import wasserstein_distance
+from measurement.statistics import tts_histogram, index_shuffle
 
 from measurement.geometry import windows
 from .profiling import span
@@ -18,7 +18,8 @@ DIVERGENCES = ("kltts", "kl_h_to_g", "kl_g_to_h", "kl_sum", "jsd", "tv", "wasser
                "delta_shift", "klshuffle")
 STATS = ("mean", "sd", "median")
 HIST_FIELDS = ("scope", "bin", "left", "right", "human_count", "generated_count",
-               "human_probability", "generated_probability")
+               "human_probability", "generated_probability", "sensitivity_alpha",
+               "human_probability_sensitivity", "generated_probability_sensitivity")
 DOC_FIELDS = ("source_id", "lang", "origin", "text_sha256", "status", "reason", "pair_status",
               *METRICS, "n_tokens", "n_windows", "valid_windows", "measurement_signature")
 WINDOW_FIELDS = ("source_id", "lang", "origin", "window_index", "start", "end", "char_start",
@@ -80,7 +81,7 @@ def validate(row, cohort):
     for name in METRICS:
         value = row[name]
         if value is None:
-            if row["status"] == "ok":
+            if row["status"] == "ok" and (name not in ("mle","phd") or "shift_profiles" not in row):
                 raise ValueError(f"Missing {name} for a valid document")
         elif not finite(value) or (name in ("perturbation", "shuffle") and not 0 <= value <= 2) or (
                 name in ("tts", "phd", "mle") and value <= 0):
@@ -165,7 +166,7 @@ def bin_edges(values, count):
     return np.linspace(lo, hi if hi > lo else lo + 1., count + 1)
 
 
-def summarize(scope, memberships, pairs, cfg, *, edges=None):
+def summarize(scope, memberships, pairs, cfg, *, edges=None, evidence=None):
     with span('analysis.eligible', scope=scope):
         group = [m for m in memberships if scope == "ALL" or m["lang"].upper() == scope]
         ids = [m["source_id"] for m in group if m["status"] == "ok"]
@@ -175,7 +176,10 @@ def summarize(scope, memberships, pairs, cfg, *, edges=None):
                   "n_pairs_en": sum(m["status"] == "ok" and m["lang"].upper()=="EN" for m in group),
                   "reason": None, "delta_shift_reason": None, "klshuffle_reason": None,
                   "bins": cfg["bins"], "pseudocount": cfg["pseudocount"], "shuffle_epsilon": cfg["shuffle_epsilon"]}
-        record.update(dict.fromkeys(DIVERGENCES))
+        record.update(dict.fromkeys((*DIVERGENCES, "kltts_alpha_05", "kltts_alpha_1e_6",
+                                   "one_sided_empty_bins", "klshuffle_index", "klshuffle_index_low",
+                                   "klshuffle_index_high", "delta_shift_limit")))
+        record["klshuffle_index_reason"] = None
         available_lengths = [m["length_ratio"] for m in group if m.get("length_ratio") is not None]
         record["n_length_ratios"] = len(available_lengths)
         record["median_length_ratio"] = float(np.median(available_lengths)) if available_lengths else None
@@ -189,8 +193,12 @@ def summarize(scope, memberships, pairs, cfg, *, edges=None):
               for origin in ("human", "generated")}
     for origin, values in by.items():
         for metric, v in values.items():
+            v = v[np.isfinite(v)]
+            record[f"{metric}_{origin}_defined"] = len(v)
+            record[f"{metric}_{origin}_p95"] = float(np.quantile(v, .95)) if len(v) else None
+            record[f"{metric}_{origin}_max"] = float(max(v)) if len(v) else None
             for key in STATS:
-                if n:
+                if len(v):
                     with span(f"analysis.stats.{key}", scope=scope, origin=origin, metric=metric):
                         if key == "mean":
                             val = float(v.mean())
@@ -205,57 +213,59 @@ def summarize(scope, memberships, pairs, cfg, *, edges=None):
     if n == 0:
         record["reason"] = "no_eligible_pairs"
         return record, histogram
-    with span('analysis.histogram.edges', scope=scope, metric="tts"):
-        h, g = by["human"]["tts"], by["generated"]["tts"]
-        if edges is None:
-            edges = bin_edges(np.concatenate((h, g)), cfg["bins"])
-        elif (len(edges) != cfg["bins"] + 1 or not np.all(np.isfinite(edges))
-              or not np.all(np.diff(edges) > 0) or edges[0] > min(h.min(), g.min())
-              or edges[-1] < max(h.max(), g.max())):
-            raise ValueError("Shared histogram edges do not cover the compared observations")
-    with span("analysis.histogram.count", scope=scope, origin="human", metric="tts"):
-        hc = np.histogram(h, edges)[0]
-    with span("analysis.histogram.count", scope=scope, origin="generated", metric="tts"):
-        gc = np.histogram(g, edges)[0]
-    record["empty_bins_human"] = int(np.count_nonzero(hc == 0))
-    record["empty_bins_generated"] = int(np.count_nonzero(gc == 0))
-    with span('analysis.histogram.smoothing', scope=scope, metric="tts"):
-        alpha = cfg["pseudocount"]
-        p = (hc+alpha)/(n+len(hc)*alpha)
-        q = (gc+alpha)/(n+len(gc)*alpha)
-    with span('analysis.histogram.rows', scope=scope, metric="tts"):
-        for i in range(len(hc)):
-            histogram.append(dict(scope=scope, bin=i, left=float(edges[i]), right=float(edges[i+1]),
-                                  human_count=int(hc[i]), generated_count=int(gc[i]),
-                                  human_probability=float(p[i]), generated_probability=float(q[i])))
+    h, g = by["human"]["tts"], by["generated"]["tts"]
+    alpha = cfg["pseudocount"]
+    alphas = tuple(dict.fromkeys((alpha, 0.5, 1e-6)))
+    counts = tts_histogram(h, g, bins=cfg["bins"], edges=edges, alphas=alphas)
+    if evidence is not None:
+        evidence["histogram"] = counts
+        evidence["leave_one_tail_pair_out"] = []
+        if n >= 3:
+            tail_ids = sorted({int(np.argmin(h)), int(np.argmax(h)), int(np.argmin(g)), int(np.argmax(g))})
+            for i in tail_ids:
+                # Keep the original edges when a single extremal observation changes support.
+                reduced = tts_histogram(np.delete(h, i), np.delete(g, i), bins=cfg["bins"],
+                                        edges=counts["edges"], alphas=alphas)
+                evidence["leave_one_tail_pair_out"].append(dict(
+                    source_id=ids[i], human_tts=float(h[i]), generated_tts=float(g[i]),
+                    profiles=[{"alpha": r["alpha"], "kltts": r["value"]} for r in reduced["profiles"]]))
+    primary = counts["profiles"][0]
+    profiles = {r["alpha"]: r for r in counts["profiles"]}
+    sensitivity = profiles[1e-6 if alpha != 1e-6 else 0.5]
+    record["empty_bins_human"] = len(counts["empty_h"])
+    record["empty_bins_generated"] = len(counts["empty_g"])
+    record["one_sided_empty_bins"] = len(counts["one_sided_empty"])
+    for i, (left, right) in enumerate(zip(counts["edges"], counts["edges"][1:])):
+        histogram.append(dict(scope=scope, bin=i, left=left, right=right,
+                              human_count=counts["counts_h"][i], generated_count=counts["counts_g"][i],
+                              human_probability=primary["p"][i], generated_probability=primary["q"][i],
+                              sensitivity_alpha=sensitivity["alpha"],
+                              human_probability_sensitivity=sensitivity["p"][i],
+                              generated_probability_sensitivity=sensitivity["q"][i]))
     if n < 2:
         record["reason"] = "fewer_than_two_pairs"
         return record, histogram
-    with span("analysis.kl", scope=scope, metric="kl_h_to_g", direction="human_to_generated"):
-        forward = record["kl_h_to_g"] = divergence(p, q)
-    with span("analysis.kl", scope=scope, metric="kl_g_to_h", direction="generated_to_human"):
-        reverse = record["kl_g_to_h"] = divergence(q, p)
-    with span("analysis.kltts", scope=scope, metric="kltts"):
-        record["kltts"] = abs(forward-reverse)
-    with span("analysis.kl_sum", scope=scope, metric="kl_sum"):
-        record["kl_sum"] = forward+reverse
-    with span("analysis.jsd", scope=scope, metric="jsd"):
-        middle = (p + q)/2
-        with span("analysis.jsd.component", scope=scope, metric="jsd", direction="human_to_mixture"):
-            left = divergence(p, middle)
-        with span("analysis.jsd.component", scope=scope, metric="jsd", direction="generated_to_mixture"):
-            right = divergence(q, middle)
-        record["jsd"] = (left+right)/2
-    with span("analysis.tv", scope=scope, metric="tv"):
-        record["tv"] = float(np.sum(np.abs(p-q))/2)
-    with span("analysis.wasserstein", scope=scope, metric="wasserstein_tts"):
-        record["wasserstein_tts"] = float(wasserstein_distance(h,g))
+    record.update(kltts=primary["value"], kl_h_to_g=primary["forward"], kl_g_to_h=primary["reverse"],
+                  kl_sum=primary["sum"], jsd=primary["jsd"], tv=primary["tv"],
+                  wasserstein_tts=counts["wasserstein"], kltts_alpha_05=profiles[0.5]["value"],
+                  kltts_alpha_1e_6=profiles[1e-6]["value"])
+    languages = {m["source_id"]: m["lang"] for m in group}
+    indexed = index_shuffle([dict(source_id=sid, lang=languages[sid], origin=origin,
+                                  shuffle=pairs[sid, origin]["shuffle"])
+                             for sid in ids for origin in ("human", "generated")],
+                            epsilon=cfg["shuffle_epsilon"])
+    record.update(klshuffle_index=indexed["value"], klshuffle_index_low=indexed["low"],
+                  klshuffle_index_high=indexed["high"], klshuffle_index_reason=indexed["reason"])
+    if evidence is not None:
+        evidence["index_shuffle"] = indexed
     with span('analysis.delta_shift', scope=scope, metric="delta_shift"):
         hm, gm = record["perturbation_human_mean"], record["perturbation_generated_mean"]
         if min(hm,gm) > 0:
             record["delta_shift"] = math.log(hm) - math.log(gm)
         else:
             record["delta_shift_reason"] = "nonpositive_mean_perturbation"
+            record["delta_shift_limit"] = ("negative_infinity" if gm > 0 else
+                                           "positive_infinity" if hm > 0 else "indeterminate_0_over_0")
     with span('analysis.klshuffle', scope=scope, metric="klshuffle", direction="human_to_generated"):
         x, y = by["human"]["shuffle"], by["generated"]["shuffle"]
         if min(x.sum(), y.sum()) > 0:
@@ -338,13 +348,17 @@ def analyze(result_dir: Path, config: dict):
                     series.append(dict(source_id=sid, lang=row["lang"], origin=origin, window_index=i,
                                        **{k:w[k] for k in ("start","end","char_start","char_end","value")},
                                        **{k:fit.get(k) for k in ("reason","seed","slope","log_energy_rmse")}))
-    summary, histogram = [], []
+    summary, histogram, evidence = [], [], {}
     for scope in ("ALL","RU","EN"):
         with span('analysis.scope', scope=scope):
-            record, hist = summarize(scope, memberships, pairs, cfg)
+            record, hist = summarize(scope, memberships, pairs, cfg, evidence=evidence.setdefault(scope, {}))
         summary.append(record)
         histogram.extend(hist)
     out = result_dir / "tables"
+    save(out / "distributions.json", evidence)
+    if "measurement" in config:
+        from .profile_analysis import profile_tables
+        profile_tables(out, memberships, pairs, cfg, config["measurement"].get("shift_profiles", ["main"]))
     with span('analysis.write.summary_json'):
         save(out / "summary.json", summary)
     with span('analysis.write.summary_csv'):

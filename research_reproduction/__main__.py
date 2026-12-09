@@ -27,8 +27,8 @@ def parse():
             sub.add_argument("--dataset", action="append", choices=catalog(),
                              help="Select one corpus (repeat for more). Defaults to all in scope")
         if name in ("measure", "run", "smoke"):
-            sub.add_argument("--metric", action="append", choices=experiment.METRICS,
-                             help="Select a metric (repeat for more). Defaults to all five")
+            sub.add_argument("--metric", action="append", choices=experiment.FINAL_METRICS,
+                             help="Select a metric (repeat for more). Defaults to the full protocol")
         if name == "smoke":
             sub.add_argument("--live", action="store_true", help="Use verified pretrained weights on tiny fixtures")
     return parser.parse_args()
@@ -72,7 +72,10 @@ def execute(args):
         if command in ("run", "smoke", "measure"):
             experiment.verify_code(run)
             if any((run / "datasets" / slug / "manifest.json").is_file() for slug in selected):
-                experiment.measure(run, cfg, selected, args.metric or experiment.METRICS)
+                defaults = experiment.FINAL_METRICS if cfg.get("schema") == 2 else experiment.METRICS
+                if set(args.metric or ()) - set(defaults):
+                    raise ValueError("Metric outside the selected protocol")
+                experiment.measure(run, cfg, selected, args.metric or defaults)
         if command != "report":
             experiment.progress(run, "summarize", "started")
             summary = experiment.summarize(run, cfg)

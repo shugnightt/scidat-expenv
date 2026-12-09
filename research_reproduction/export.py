@@ -4,6 +4,7 @@ import hashlib
 import json
 import stat
 import tempfile
+from contextlib import contextmanager
 from pathlib import Path
 from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
@@ -38,6 +39,51 @@ def verify(archive):
         return manifest
 
 
+@contextmanager
+def verified_benchmark(archive, receipt_file):
+    """Open one archive handle and verify its external receipt and frozen calculation inputs."""
+    receipt = read(receipt_file)
+    with archive.open("rb") as stream:
+        if (receipt.get("state")!="verified_archive_ready" or archive.stat().st_size!=receipt.get("size")
+                or hashlib.file_digest(stream,"sha256").hexdigest()!=receipt.get("sha256")):
+            raise ValueError("Benchmark ZIP and external receipt do not match")
+        stream.seek(0)
+        manifest = verify(stream)
+        if any(receipt.get(k)!=manifest[k] for k in ("run_id","git_head","pipeline_exit_code")):
+            raise ValueError("Benchmark identity mismatch")
+        stream.seek(0)
+        with ZipFile(stream) as z:
+            raw = z.read("summary.json")
+            summary = json.loads(raw)
+            unsigned = {k:v for k,v in summary.items() if k!="summary_sha256"}
+            inputs = z.read("input-manifest.json")
+            if (summary.get("schema")!=2 or hashlib.sha256(canonical(unsigned)).hexdigest()!=summary["summary_sha256"]
+                    or hashlib.sha256(inputs).hexdigest()!=summary["input_manifest_sha256"]):
+                raise ValueError("Damaged final benchmark summary or input manifest")
+            signed = json.loads(inputs)
+            if set(signed)!=set(summary["datasets"]):
+                raise ValueError("Input and summary track sets differ")
+            for slug,entry in summary["datasets"].items():
+                identifier(slug)
+                if signed[slug]!=entry.get("manifest_sha256"):
+                    raise ValueError(f"{slug} manifest differs from benchmark input")
+                if signed[slug] is not None:
+                    track = json.loads(z.read(f"datasets/{slug}/manifest.json"))
+                    unsigned = {k:v for k,v in track.items() if k!="manifest_sha256"}
+                    if (hashlib.sha256(canonical(unsigned)).hexdigest()!=signed[slug] or track["manifest_sha256"]!=signed[slug]
+                            or track["sample_sha256"]!=entry["sample_sha256"]):
+                        raise ValueError(f"Damaged sample manifest for {slug}")
+            yield z, receipt, summary, hashlib.sha256(raw).hexdigest()
+
+
+def verified_documents(z, slug, entry):
+    path = f"datasets/{identifier(slug)}/documents.jsonl"
+    raw = z.read(path)
+    if hashlib.sha256(raw).hexdigest() != entry["documents_sha256"]:
+        raise ValueError(f"{slug} observations differ from benchmark summary")
+    return [json.loads(line) for line in raw.splitlines()]
+
+
 def _write(zipped, name, data):
     info = ZipInfo(name, date_time=(1980, 1, 1, 0, 0, 0))
     info.create_system = 3
@@ -62,6 +108,10 @@ def _build_locked(run, destination, pipeline_exit_code):
         raise ValueError("The report and current configuration do not match")
 
     names = REQUIRED | {name for name in ("environment.json", "measurement-status.json") if (root / name).is_file()}
+    if summary.get("schema") == 2:
+        if filehash(root/"input-manifest.json") != summary["input_manifest_sha256"]:
+            raise ValueError("Benchmark input manifest differs from the frozen summary")
+        names.add("input-manifest.json")
     names.update(path.relative_to(root).as_posix() for path in (root / "report").rglob("*")
                  if path.is_file() and path.suffix in {".html", ".csv", ".json", ".svg", ".md"})
     for slug, entry in summary["datasets"].items():
@@ -73,6 +123,11 @@ def _build_locked(run, destination, pipeline_exit_code):
             if filehash(root / observations) != entry["documents_sha256"]:
                 raise ValueError(f"Observations for {slug} differ from the frozen summary")
             names.add(observations.as_posix())
+        for metric,expected in entry.get("observation_sha256",{}).items():
+            path = directory/"observations"/(identifier(metric)+".jsonl")
+            if filehash(root/path) != expected:
+                raise ValueError(f"Detailed {metric} observations for {slug} differ from the frozen summary")
+            names.add(path.as_posix())
 
     manifest = {"schema_version": 1, "type": "research_reproduction", "run_id": run_id,
                 "git_head": summary["git_head"], "pipeline_exit_code": pipeline_exit_code, "files": []}

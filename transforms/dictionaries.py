@@ -47,15 +47,25 @@ def lookup(lang, path):
         reader = WordNetCorpusReader(ZipFilePathPointer(str(path), "wordnet/"), None)
         def words(word):
             return (lemma.name() for syn in reader.synsets(word) for lemma in syn.lemmas())
+        def first(word):
+            synsets = reader.synsets(word)
+            return synsets[0].lemmas()[0].name() if synsets else None
     else:
         from ruwordnet import RuWordNet
         reader = RuWordNet(str(path))
         def words(word):
             return (sense.lemma for syn in reader.get_synsets(word) for sense in syn.senses)
+        def first(word):
+            synsets = sorted(reader.get_synsets(word), key=lambda s: str(s.id))
+            if not synsets:
+                return None
+            senses = sorted(synsets[0].senses, key=lambda s: str(s.id))
+            return senses[0].lemma if senses else None
     @lru_cache(maxsize=65536)
     def candidates(word):
         return tuple(sorted({v.replace("_", " ").strip() for v in words(word)
                              if v and v.casefold().strip().replace("_", " ") != word.casefold()}))
+    candidates.first_lemma = lru_cache(maxsize=65536)(first)
     return candidates
 
 

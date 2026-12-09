@@ -58,6 +58,14 @@ def settings(path, base=None):
     generation_settings(defaults["generation"])
     measurement_settings(defaults)
     a, t = defaults["analysis"], defaults["transforms"]
+    from transforms.sat import assets_for
+    assets_for(t["sat_model"])
+    if a.get("targets") is not None:
+        from research_reproduction.targets import verify_targets
+        value = a["targets"]
+        if isinstance(value, str) and path is not None:
+            value = path.parent / value
+        a["targets"] = verify_targets(value)
     import math
     if type(a["bins"]) != int or a["bins"] < 2 or any(
         not math.isfinite(a[k]) or a[k] <= 0 for k in ("pseudocount", "shuffle_epsilon")
@@ -108,9 +116,11 @@ def sources_from(directory):
 
 def implementation():
     files = [ROOT / "run.py", ROOT / "setup-server.sh", ROOT / "requirements.txt"]
-    for name in ("generation", "measurement", "transforms", "pipeline", "prompts"):
+    for name in ("generation", "measurement", "transforms", "pipeline"):
         files.extend(p for p in sorted((ROOT / name).iterdir()) if p.is_file()
                      and p.suffix in (".py", ".json", ".txt") and not p.name.startswith("test_"))
+    files.extend([ROOT / "prompts/pair.json", ROOT / "research_reproduction/targets.py",
+                  ROOT / "research_reproduction/sampling.py"])
     return {p.relative_to(ROOT).as_posix(): filehash(p) for p in files}
 
 
@@ -126,7 +136,7 @@ def conditions(run_id, manifest, cfg, synthetic, *, generation=True, models=True
             checked(lang)
         # Validate provisioned asset bytes before spending production API requests.
         from transforms.provision import verify_install
-        sbd = verify_install(ROOT / ".runtime/sbd")
+        sbd = verify_install(ROOT / ".runtime/sbd", cfg["transforms"]["sat_model"])
         from measurement.prefetch import verify_assets
         verify_assets()
     try:
@@ -137,6 +147,7 @@ def conditions(run_id, manifest, cfg, synthetic, *, generation=True, models=True
     return dict(schema_version=1, run_id=run_id, dataset_id=manifest["dataset_id"],
                 dataset_manifest_sha256=hexdigest(canonical(manifest)), settings=cfg, synthetic=synthetic,
                 implementation=implementation(), runtime=runtime, git_head=git, sbd=sbd,
+                settings_sha256=hexdigest(canonical(cfg)),
                 lexicons={} if synthetic else {k: {"file": x[0], "sha256": x[2]} for k,x in FILES.items()})
 
 
@@ -176,7 +187,8 @@ def corpus(result, sources, generated):
         if row["lang"] != lang or row["status"] not in ("ok", "excluded"):
             raise ValueError(f"Некорректная запись генерации {sid}")
         article = row["article"] or ""
-        item = dict(source_id=sid, lang=lang, status=row["status"], reason=row["reason"],
+        item = dict(source_id=sid, lang=lang, duplicate_group=source.get("duplicate_group"),
+                    status=row["status"], reason=row["reason"],
                     source_chars=len(source["text"]), generated_chars=len(article),
                     source_path="input/" + source["path"], source_sha256=source["sha256"],
                     article_path=None, article_sha256=None, summary_chars=len(row["summary"] or ""),
@@ -247,6 +259,17 @@ def execute(args):
                 cond.update(lineage, operation=mode_name, overrides=overrides)
                 if aggregate:
                     cond.update(sbd=previous.get("sbd"), lexicons=previous.get("lexicons", {}))
+            from measurement.profiles import metric_profiles
+            if not aggregate:
+                cond["metric_profiles"] = metric_profiles(cfg, args.synthetic)
+            elif "metric_profiles" in previous:
+                profiles = read(parent / "conditions.json")["metric_profiles"]
+                for key in ("bins", "pseudocount"):
+                    profiles["kl_tts"]["settings"][key] = cfg["analysis"][key]
+                profiles["kl_shuffle"]["settings"]["epsilon"] = cfg["analysis"]["shuffle_epsilon"]
+                for entry in profiles.values():
+                    entry["sha256"] = hexdigest(canonical(entry["settings"]))
+                cond["metric_profiles"] = profiles
             if (result / "conditions.json").exists():
                 frozen(result / "conditions.json", cond)
             return cfg, manifest, sources, cond

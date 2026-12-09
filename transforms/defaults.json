@@ -1,4 +1,7 @@
 {
+  "sat_model": "sat-12l-sm",
+  "lexical_profile": "eligible_words_v1",
+  "dose_calibration": null,
   "seed": 42,
   "shuffle_fraction": 0.7,
   "synonym_fraction": 0.7

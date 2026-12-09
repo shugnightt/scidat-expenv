@@ -13,6 +13,7 @@ from .sampling import catalog, checked_manifest, prepare_dataset, seed_for, stre
 
 PACKAGE = Path(__file__).resolve().parent
 METRICS = ("kl_tts", "phd_human", "phd_machine", "delta_shift", "kl_shuffle")
+FINAL_METRICS = (*METRICS, "mle")
 TOPOLOGY, SHIFTS = METRICS[:3], METRICS[3:]
 PROGRESS_INTERVAL_SECONDS = 30
 
@@ -41,6 +42,9 @@ def code_identity():
 def effective_config(path, datasets, mode, backend):
     from . import shifts, topology
     cfg = read(path)
+    if "selection" in cfg:
+        from .benchmark import configuration
+        return configuration(cfg, datasets, mode, backend)
     if set(cfg) != {"protocol_id", "seed", "per_class", "split", "topology", "shifts", "encoder"}:
         raise ValueError("Unexpected or missing protocol.json keys")
     if not isinstance(cfg["protocol_id"], str) or not cfg["protocol_id"] or type(cfg["seed"]) is not int:
@@ -186,6 +190,9 @@ def document_results(engine, group, cfg, row, pending, seed):
 
 
 def measure(run, cfg, selected, metrics):
+    if cfg.get("schema") == 2:
+        from .benchmark import measure_tracks
+        return measure_tracks(run, cfg, selected, metrics)
     from . import shifts, topology
     signature = freeze_environment(run, cfg)
     synthetic = cfg["backend"] == "synthetic"
@@ -283,6 +290,9 @@ def measure(run, cfg, selected, metrics):
 
 
 def summarize(run, cfg):
+    if cfg.get("schema") == 2:
+        from .benchmark import summarize_tracks
+        return summarize_tracks(run, cfg)
     from . import shifts, topology
     statepath = run / "measurement-status.json"
     state = read(statepath) if statepath.exists() else {}

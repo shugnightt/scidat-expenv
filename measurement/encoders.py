@@ -23,7 +23,9 @@ def model_directory(asset, *, offline, cache_dir=None):
         with path.open("rb") as stream:
             if hashlib.file_digest(stream, "sha256").hexdigest() != expected:
                 raise ValueError(f"Model asset checksum mismatch: {asset['repository']}/{name}")
-    return path.parent
+        if name == "config.json":
+            directory = path.parent
+    return directory
 
 
 def sha256(data):
@@ -152,11 +154,49 @@ class Live:
                 yield from parts
 
 
+class StandardE5:
+    """Run the pinned SentenceTransformer itself, including masked pooling and Normalize."""
+    def __init__(self, cfg):
+        import torch
+        from importlib.metadata import version
+        from sentence_transformers import SentenceTransformer
+
+        if version("sentence-transformers") != "3.4.1":
+            raise RuntimeError("The standard E5 profile requires sentence-transformers==3.4.1")
+        directory = model_directory(ASSETS["text"], offline=cfg["offline_models"], cache_dir=cfg.get("model_cache"))
+        self.device = cfg["device"]
+        if self.device == "auto":
+            self.device = "cuda" if torch.cuda.is_available() else "cpu"
+        self.model = SentenceTransformer(str(directory), device=self.device, local_files_only=True,
+                                         model_kwargs={"torch_dtype": torch.float32}).eval()
+        self.tok = self.model.tokenizer
+        if (self.model.max_seq_length != 512 or self.tok.truncation_side != "right"
+                or not self.model[1].pooling_mode_mean_tokens or self.model[2].__class__.__name__ != "Normalize"):
+            raise ValueError("Unexpected tokenizer, pooling or normalization in pinned SentenceTransformer")
+
+    def document(self, text):
+        # Transformer.tokenize strips leading/trailing whitespace before calling its tokenizer.
+        ids = self.tok(text.strip(), add_special_tokens=False, truncation=False, verbose=False)["input_ids"]
+        used = min(len(ids), 512 - self.tok.num_special_tokens_to_add(pair=False))
+        value = self.model.encode(text, show_progress_bar=False, convert_to_numpy=True)
+        if not np.isfinite(value).all():
+            raise FloatingPointError("SentenceTransformer returned a nonfinite representation")
+        return value, {"input_sha256": sha256(text.encode()), "n_tokens": len(ids), "tokens_covered": used,
+                       "truncated_tokens": len(ids)-used, "device": self.device, "context_length": 512,
+                       "pooling": "sentence_transformers_3.4.1_masked_mean_normalize",
+                       "token_ids_sha256": sha256(np.asarray(ids, dtype="<u8").tobytes())}
+
+
 @contextmanager
 def encoder(role, cfg, synthetic):
     with span("measurement.model.load", model_role=role, requested_device=cfg["device"],
               synthetic=synthetic) as labels:
-        instance = Synthetic(role, cfg) if synthetic else Live(role, cfg)
+        if synthetic:
+            instance = Synthetic(role, {**cfg, "context_length": 512} if role == "standard" else cfg)
+        elif role == "standard":
+            instance = StandardE5(cfg)
+        else:
+            instance = Live(role, cfg)
         labels["device"] = instance.device
     try:
         yield instance
@@ -171,19 +211,20 @@ def encoder(role, cfg, synthetic):
                     torch.cuda.empty_cache()
 
 
-def encode(model, text, *, pool):
+def encode(model, text, *, pool, prefix_only=False):
     with span("measurement.encoder.tokenize", characters=len(text)):
         ids, offsets = model.tokenize(text)
-    spans = blocks(len(ids), model.capacity, model.cfg["context_margin"])
+    size = min(len(ids), model.capacity) if prefix_only else len(ids)
+    spans = blocks(size, model.capacity, model.cfg["context_margin"])
     provenance = {
         "n_tokens": len(ids), "tokens_covered": 0, "input_sha256": sha256(text.encode()),
         "token_ids_sha256": sha256(np.asarray(ids, dtype="<u8").tobytes()),
-        "blocks": [list(s) for s in spans], "device": model.device,
+        "blocks": [list(s) for s in spans], "device": model.device, "truncated_tokens": len(ids)-size,
     }
     if pool:
         vector = np.zeros(model.dimension, dtype=np.float64)
     else:
-        vector = np.empty((len(ids), model.dimension), dtype=np.float32)
+        vector = np.empty((size, model.dimension), dtype=np.float32)
     cursor = 0
     for part, (a, b, start, end) in zip(model.parts(ids, spans), spans, strict=True):
         with span("measurement.encoder.pool" if pool else "measurement.encoder.collect",
@@ -197,9 +238,23 @@ def encode(model, text, *, pool):
             else:
                 vector[start:end] = part
         cursor = end
-    if cursor != len(ids):
+    if cursor != size:
         raise RuntimeError("Incomplete subword coverage")
     provenance["tokens_covered"] = cursor
     if pool and cursor:
         vector /= cursor
     return vector, offsets, provenance
+
+
+def document_embedding(model, text, mode):
+    if mode == "standard" and isinstance(model, StandardE5):
+        return model.document(text)
+    value, _, meta = encode(model, text, pool=True, prefix_only=mode != "full")
+    if mode == "standard":
+        # Only the explicitly synthetic backend exercises this path.
+        meta["pooling"] = "synthetic_prefix_with_two_special_positions"
+        value = (value * meta["tokens_covered"] + 2.0) / (meta["tokens_covered"] + 2)
+    else:
+        meta["pooling"] = "mean_owned_content_fp64_l2"
+    norm = np.linalg.norm(value)
+    return value / norm if norm > 0 else value, meta

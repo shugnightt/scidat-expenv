@@ -59,7 +59,7 @@ def csv_rows(path):
         return list(csv.DictReader(stream))
 
 
-def dataset(path, *, changed=False):
+def dataset(path, *, changed=False, long_text=False):
     (path / "texts").mkdir(parents=True)
     rows = []
     for lang, base in SENTENCES.items():
@@ -67,6 +67,9 @@ def dataset(path, *, changed=False):
             sid = f"{lang}-{index}"
             shifted = base if index == 0 else list(reversed(base))
             text = " ".join(shifted) + (" Trial " if lang == "en" else " Опыт ") + str(index + 1) + "."
+            if long_text:
+                # Exercise full Unicode slices above 5000 without inflating the synthetic token cloud.
+                text += "\r\n" + ("z" if lang == "en" else "ё") * 5000 + "."
             if changed and sid == "ru-0":
                 text += " Дополнительное измерение."
             raw = text.encode("utf-8")
@@ -162,21 +165,22 @@ class PipelineTest(unittest.TestCase):
         self.assertTrue({json_name, csv_name}.issubset(linked_names))
         targets = read(folder / json_name)
         observed = next(row for row in summary if row["scope"] == "ALL")
-        limits = {"kltts": 0.019, "delta_shift": 0.0945, "klshuffle": 0.794}
+        metrics = {"kltts", "delta_shift", "klshuffle_index"}
         projected = {r["metric"]: r for r in csv_rows(folder / csv_name)}
-        self.assertEqual({r["metric"] for r in targets["rows"]}, set(limits))
-        self.assertEqual(set(projected), set(limits))
+        self.assertEqual({r["metric"] for r in targets["rows"]}, metrics)
+        self.assertEqual(set(projected), metrics)
         for row in targets["rows"]:
             key = row["metric"]
             value = observed[key]
-            compared = abs(value) if key == "delta_shift" else value
             self.assertEqual(row["scope"], "ALL")
             self.assertEqual(row["observed"], value)
-            self.assertEqual(row["compared"], compared)
-            self.assertEqual(row["limit"], limits[key])
-            self.assertAlmostEqual(row["gap"], compared - limits[key])
-            self.assertEqual(row["pass"], compared <= limits[key])
-            self.assertAlmostEqual(float(projected[key]["gap"]), row["gap"])
+            self.assertEqual(row["compared"], abs(value) if key == "delta_shift" else value)
+            self.assertIsNone(row["limit"])
+            self.assertIsNone(row["gap"])
+            self.assertIsNone(row["pass"])
+            self.assertEqual(row["status"], "threshold_unavailable")
+            self.assertEqual(projected[key]["gap"], "")
+            self.assertEqual(len(row["profile_sha256"]), 64)
         return page
 
     def cli(self, *args, success=True, profile=True):
@@ -329,7 +333,7 @@ class PipelineTest(unittest.TestCase):
             package = self.temp / "input package"
             self.config = self.temp / "pilot.json"
             self.config.write_text(json.dumps(SETTINGS), encoding="utf-8")
-            dataset(package)
+            dataset(package, long_text=True)
             self.start(package)
             archive = self.server / "exports" / (RUN + ".zip")
             self.assertTrue(archive.is_file())
@@ -368,6 +372,19 @@ class PipelineTest(unittest.TestCase):
             remeasured = local / "runs/reuse-all/result"
             self.assertEqual(read(remeasured / "measurements.json"), read(result / "measurements.json"))
             self.assertEqual(read(remeasured / "generation/snapshot.json"), read(result / "generation/snapshot.json"))
+            parent_zip = local / "exports/reuse-all.zip"
+            cuts = self.cli("segment", "--parent", parent_zip, "--segmentation-id", "long-fixture",
+                            "--workspace", local, "--synthetic")
+            receipt = json.loads(cuts.stdout)
+            self.assertGreater(receipt["segments"], 0)
+            self.assertEqual(receipt["boundary"], "verified_segments_ready")
+            delivery = local / "exports/segments/long-fixture"
+            audit = self.cli("verify-segments", "--parent", parent_zip, "--release", delivery)
+            self.assertEqual(json.loads(audit.stdout), receipt)
+            with zipfile.ZipFile(delivery / "segments.zip") as bundle:
+                passport = json.loads(bundle.read("passport.json"))
+                self.assertEqual(passport["parameters"]["segmenter"]["profile"], "test-punctuation-boundaries-v1")
+                self.assertEqual(passport["parent"]["run_id"], "reuse-all")
             comparison = self.temp / "compared"
             self.cli("compare", "--left", RUN, "--right", "reuse-all", "--workspace", local, "--output", comparison)
             self.assertTrue((comparison / "summary.csv").is_file())

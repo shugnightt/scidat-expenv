@@ -1,9 +1,10 @@
 {
-  "protocol_id": "gritsai-v3-llmtrace-v2-independent-v1",
+  "protocol_id": "scidat-final-official-ru-en-v2",
   "seed": 42,
   "per_class": 500,
   "split": "test",
-  "topology": {},
-  "shifts": {},
-  "encoder": {}
+  "selection": "official-ru-en-v2",
+  "measurement": {},
+  "transforms": {},
+  "analysis": {}
 }

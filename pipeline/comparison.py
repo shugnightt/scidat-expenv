@@ -44,7 +44,7 @@ def comparison_input(path):
         obs = {m: float(row[m]) if row[m] else None for m in METRICS}
         if any(v is not None and not finite(v) for v in obs.values()):
             raise ValueError(f"Non-finite comparison observation for {sid}/{origin}")
-        if row["status"] == "ok" and any(v is None for v in obs.values()):
+        if row["status"] == "ok" and any(obs[k] is None for k in ("tts", "perturbation", "shuffle")):
             raise ValueError(f"Missing comparison observation for {sid}/{origin}")
         pairs[sid, origin] = {**obs, "status": row["status"]}
     if len(signatures) > 1:
@@ -119,7 +119,7 @@ def render_comparison(path):
     write_bytes(path / "report.html", html.encode())
 
 
-def compare(left_result, right_result, destination, config=None):
+def compare(left_result, right_result, destination, config=None, *, frozen_methods=False):
     """Publish an independent comparison, leaving both parent results untouched."""
     left, right, dest = (Path(p).resolve() for p in (left_result, right_result, destination))
     if dest.exists() or any(dest.is_relative_to(p) for p in (left, right)):
@@ -129,15 +129,21 @@ def compare(left_result, right_result, destination, config=None):
     if a["run_id"] == b["run_id"]:
         raise ValueError("The two iterations must have distinct run IDs")
     method = comparable_method(a, left)
-    if (sa and sb and sa != sb) or method != comparable_method(b, right):
+    right_method = comparable_method(b, right)
+    if not frozen_methods and ((sa and sb and sa != sb) or method != right_method):
         raise ValueError("Measurement or transform methods differ; remeasure both stored corpora with the same method")
+    if frozen_methods:
+        identity = ("lang", "source_sha256", "article_sha256")
+        if ca.keys() != cb.keys() or any(
+                any(ca[sid].get(k) != cb[sid].get(k) for k in identity) for sid in ca):
+            raise ValueError("Frozen method control requires the same source IDs and both article hashes")
     default = a["settings"]["analysis"]
-    if config is None and default != b["settings"]["analysis"]:
+    if not frozen_methods and config is None and default != b["settings"]["analysis"]:
         raise ValueError("Supply common analysis settings for runs with different histogram settings")
     overrides = config.get("analysis", config) if config is not None else {}
     if set(overrides) - set(default) or (config and "analysis" in config and set(config) != {"analysis"}):
         raise ValueError("Comparison accepts only histogram and smoothing settings")
-    cfg = {**default, **overrides}
+    cfg = {**(b["settings"]["analysis"] if frozen_methods else default), **overrides}
     validate_settings(cfg)
     rows = []
     for sid in sorted(ma.keys() | mb.keys()):
@@ -158,11 +164,13 @@ def compare(left_result, right_result, destination, config=None):
                      "left_status": m["status"] if m else "absent", "left_reason": m["reason"] if m else None,
                      "right_status": n["status"] if n else "absent", "right_reason": n["reason"] if n else None,
                      "status": "excluded" if reason else "ok", "reason": reason,
-                     "quintile": None, "rank_sha256": hexdigest(("scidat.balance.v1:42:" + sid).encode())})
+                     "quintile": int(m["quintile"]) if m and m.get("quintile") else None,
+                     "rank_sha256": hexdigest(("scidat.balance.v1:42:" + sid).encode())})
     common = {m["source_id"]: m for m in rows if m["status"] == "ok"}
-    strata, _ = length_strata(common, {})
-    for sid, row in common.items():
-        row["quintile"] = strata[sid]
+    if any(row["quintile"] is None for row in common.values()):
+        strata, _ = length_strata(ca, {})
+        for sid, row in common.items():
+            row["quintile"] = strata[sid]
     balance(rows)
     summary, histograms = [], []
     for scope in ("ALL", "RU", "EN"):
@@ -196,7 +204,12 @@ def compare(left_result, right_result, destination, config=None):
     result = {"schema_version": 1, "parents": parents, "analysis": cfg, "measurement_signature": sa or sb,
               "prompt_diff": prompt_diff, "generation_changes": changes,
               "method_sha256": hexdigest(canonical(method)), "summary": summary,
-              "membership_rule": "intersection of both selected cohorts, rebalanced by common source length quintiles"}
+              "membership_rule": "intersection of both selected cohorts, rebalanced by left input length quintiles"}
+    if frozen_methods:
+        result.update(operation="frozen_method_control", measurement_signature=None,
+                      measurement_signatures=[sa,sb], method_hashes=[hexdigest(canonical(m)) for m in (method,right_method)],
+                      official_summaries=[read(p/"tables/summary.json") for p in (left,right)],
+                      analysis_rule="common grid; both alpha columns computed on the same counts")
     dest.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=dest.parent) as tmp:
         stage = Path(tmp) / "result"

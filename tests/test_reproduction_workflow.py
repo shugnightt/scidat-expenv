@@ -78,7 +78,8 @@ class WorkflowTest(unittest.TestCase):
                                         capture_output=True, encoding="utf-8", errors="replace")
                 self.assertEqual(result.returncode, 0, (result.stdout, result.stderr))
                 return result
-            finished = invoke("smoke", "--dataset", "llmtrace-en")
+            finished = invoke("smoke", "--dataset", "llmtrace-en", "--config",
+                              str(experiment.PACKAGE/"protocol-historical.json"))
             run = Path(tmp) / "tiny"
             self.assertIn('"stage": "topology"', finished.stderr)
             self.assertIn('"stage": "shifts"', finished.stderr)
@@ -112,7 +113,7 @@ class WorkflowTest(unittest.TestCase):
             root = Path(tmp)
             run = root / "run"
             run.mkdir()
-            cfg = experiment.initialize(run, experiment.PACKAGE / "protocol.json", [slug], "smoke", "synthetic")
+            cfg = experiment.initialize(run, experiment.PACKAGE / "protocol-historical.json", [slug], "smoke", "synthetic")
             fixture(root / "data", slug)
             self.assertFalse(experiment.prepare(run, cfg, root / "data", [slug]))
             experiment.measure(run, cfg, [slug], ["delta_shift"])

@@ -16,7 +16,9 @@ LABELS = ("human", "machine")
 
 def catalog():
     from . import data_a, data_b
-    return {**data_a.CATALOG, **data_b.CATALOG}
+    entries = {**data_a.CATALOG, **data_b.CATALOG}
+    from .registry import evidence
+    return {slug: {**meta, **evidence(slug)} for slug, meta in entries.items()}
 
 
 def stream_jsonl(path):
@@ -69,7 +71,7 @@ class Statistics:
         return result
 
 
-def select(records, dataset, cfg, work):
+def select_historical(records, dataset, cfg, work):
     """Algorithm R per class. Final shuffle fixes an explicit within-class KL order."""
     limit = cfg["per_class"]
     rng = {label: random.Random(seed_for(cfg["seed"], dataset, label, "reservoir")) for label in LABELS}
@@ -116,6 +118,80 @@ def select(records, dataset, cfg, work):
                     "eligible_test": {label: seen[label] for label in LABELS}}, issues
 
 
+def select(records, dataset, cfg, work):
+    if cfg.get("selection") != "official-ru-en-v2":
+        return select_historical(records, dataset, cfg, work)
+    limit = cfg["per_class"]
+    full, sample = Statistics(), Statistics()
+    skipped = Counter()
+    test_languages = Counter()
+    with tempfile.TemporaryDirectory(dir=work) as tmp:
+        db = sqlite3.connect(Path(tmp) / "selection.sqlite3")
+        try:
+            db.execute("CREATE TABLE ids (split TEXT, id TEXT, PRIMARY KEY(split,id)) WITHOUT ROWID")
+            db.execute("CREATE TABLE docs (hash TEXT PRIMARY KEY, label TEXT, lang TEXT, rank TEXT, record BLOB, conflict INTEGER) WITHOUT ROWID")
+            for row in records:
+                if (not all(isinstance(row.get(k), str) and row[k] for k in ("id", "split", "language"))
+                        or row.get("label") not in LABELS or not isinstance(row.get("text"), str)):
+                    raise ValueError("Invalid source document")
+                try:
+                    db.execute("INSERT INTO ids VALUES (?,?)", (row["split"], row["id"]))
+                except sqlite3.IntegrityError as exc:
+                    raise ValueError(f"Repeated native ID in split {row['split']}: {row['id']}") from exc
+                full.add(row)
+                if row["split"] != cfg["split"]:
+                    continue
+                lang, label, text = row["language"], row["label"], row["text"]
+                test_languages[lang] += 1
+                if lang not in {"ru", "en"} or not text.strip():
+                    skipped["outside_ru_en" if lang not in {"ru", "en"} else "empty_text"] += 1
+                    continue
+                text_hash = hexdigest(text.encode())
+                rank = hexdigest(canonical([cfg["seed"], dataset, label, lang, row["id"]]))
+                prior = db.execute("SELECT label,lang,rank FROM docs WHERE hash=?", (text_hash,)).fetchone()
+                if prior:
+                    skipped["duplicate_text"] += 1
+                    if prior[:2] != (label, lang):
+                        db.execute("UPDATE docs SET conflict=1 WHERE hash=?", (text_hash,))
+                    elif rank < prior[2]:
+                        db.execute("UPDATE docs SET rank=?, record=? WHERE hash=?", (rank, canonical(row), text_hash))
+                else:
+                    db.execute("INSERT INTO docs VALUES (?,?,?,?,?,0)", (text_hash, label, lang, rank, canonical(row)))
+            skipped["conflicting_text_groups"] = db.execute("SELECT count(*) FROM docs WHERE conflict=1").fetchone()[0]
+            counts = {lang: dict.fromkeys(LABELS, 0) for lang in ("en", "ru")}
+            for lang, label, n in db.execute("SELECT lang,label,count(*) FROM docs WHERE conflict=0 GROUP BY lang,label"):
+                counts[lang][label] = n
+            available = {lang: min(counts[lang].values()) for lang in counts}
+            if limit % 2 == 0 and min(available.values()) >= limit // 2:
+                quotas = dict.fromkeys(available, limit // 2)
+                scope = "full_bilingual"
+            elif max(available.values()) >= limit:
+                best = max(available, key=lambda lang: (available[lang], lang == "en"))
+                quotas, scope = {best: limit}, "full_monolingual"
+            else:
+                # The largest balanced union, retaining both languages whenever possible.
+                quotas = {lang: min(n, limit // 2) for lang,n in available.items()}
+                for lang in sorted(available, key=lambda l: (-available[l], l)):
+                    quotas[lang] += min(limit-sum(quotas.values()), available[lang]-quotas[lang])
+                scope = "supplementary" if sum(quotas.values()) else "no_eligible_ru_en"
+            chosen = []
+            for label in LABELS:
+                rank = 0
+                for lang, quota in sorted(quotas.items()):
+                    for raw, digest in db.execute("SELECT record,hash FROM docs WHERE label=? AND lang=? AND conflict=0 ORDER BY rank,hash LIMIT ?", (label, lang, quota)):
+                        row = json.loads(raw)
+                        sample.add(row)
+                        chosen.append({**row, "class_rank":rank, "order":len(chosen), "text_sha256":digest})
+                        rank += 1
+        finally:
+            db.close()
+    issues = [] if scope.startswith("full_") else [f"{scope}: eligible unique test documents {counts}"]
+    return chosen, {"source":full.result(), "sample":sample.result(), "selection_scope":scope,
+                    "eligible_test":{label:sum(cell[label] for cell in counts.values()) for label in LABELS},
+                    "eligible_cells":counts, "test_languages":dict(test_languages), "exclusions":dict(skipped),
+                    "per_class_language_quota":quotas}, issues
+
+
 def native_records(slug, root):
     from . import data_a, data_b
     adapter = data_a if slug in data_a.CATALOG else data_b
@@ -160,6 +236,43 @@ def inventory(root):
             and p.relative_to(root).parts[:2] != (".cache", "huggingface")}
 
 
+def pan_sources(records, root, spec, digests):
+    """Recover distinct test documents only when an authenticated map identifies the articles."""
+    for key in ("file","source_url","revision","sha256"):
+        if not isinstance(spec.get(key),str) or not spec[key].strip():
+            raise ValueError(f"published_pan_sources requires {key}")
+    if spec["file"] not in digests or digests[spec["file"]]!=spec["sha256"]:
+        raise ValueError("Invalid checksum for PAN source map")
+    mapping = {}
+    for ref in stream_jsonl(root/spec["file"]):
+        if (not all(isinstance(ref.get(key),str) and ref[key] for key in
+                    ("id","source_document_id","language","label","text_sha256"))
+                or ref["id"] in mapping or ref["label"] not in LABELS):
+            raise ValueError("Invalid PAN occurrence identity")
+        mapping[ref["id"]] = ref
+    representatives = {}
+    for row in records:
+        yield row
+        if row["split"] != "test_pair_occurrence":
+            continue
+        ref = mapping.pop(row["id"],None)
+        if not ref or row["label"]!=ref["label"] or hexdigest(row["text"].encode())!=ref["text_sha256"]:
+            raise ValueError("Unverified PAN source occurrence")
+        language = ref["language"]
+        if row["language"] not in {"und",language}:
+            raise ValueError("Conflicting PAN article language")
+        key = ref["source_document_id"]
+        item = representatives.get(key)
+        if item and (item["label"]!=row["label"] or item["language"]!=language):
+            raise ValueError("Conflicting PAN source label or language")
+        if item is None or row["id"] < item["occurrence_id"]:
+            representatives[key] = {**row,"id":key,"source_group_id":key,"split":"test",
+                                    "language":language,"occurrence_id":row["id"]}
+    if mapping or not representatives:
+        raise ValueError("PAN source map does not match the main test")
+    yield from representatives.values()
+
+
 def prepare_dataset(slug, root, dest, cfg):
     dest.mkdir(parents=True, exist_ok=True)
     if not (root / "source.json").is_file():
@@ -193,6 +306,10 @@ def prepare_dataset(slug, root, dest, cfg):
     native = native_records(slug, root)
     if "published_test_membership" in source:
         native = published_test(native, root, source["published_test_membership"], digests)
+    if "published_pan_sources" in source:
+        if slug != "pan24":
+            raise ValueError("Unexpected PAN source map for another track")
+        native = pan_sources(native,root,source["published_pan_sources"],digests)
     records, stats, issues = select(native, slug, cfg, dest)
     if original != inventory(root):
         raise ValueError(f"{slug}: source files changed during preparation")
@@ -209,9 +326,10 @@ def prepare_dataset(slug, root, dest, cfg):
     write_bytes(selected_file, b"".join(canonical(row) + b"\n" for row in records))
     manifest = {"dataset": slug, "source": source, "source_files": digests, "source_sha256": source_key,
                 "sample_sha256": filehash(selected_file), "seed": cfg["seed"], "per_class": cfg["per_class"],
-                "split": cfg["split"], "selection": "class-wise reservoir R; independent class-order shuffle",
-                "statistics": stats, "issues": issues, "status": "ineligible" if issues else "prepared",
-                "documents": [{k: row[k] for k in ("id","label","language","split","order","class_rank","text_sha256")}
+                "split": cfg["split"], "selection": cfg.get("selection", "class-wise reservoir R; independent class-order shuffle"),
+                "statistics": stats, "issues": issues, "status": "prepared" if records else "ineligible",
+                "documents": [{k: row[k] for k in ("id","label","language","split","order","class_rank","text_sha256",
+                                                    "topic_id","source_group_id","paired_human_ids") if k in row}
                               for row in records]}
     manifest["manifest_sha256"] = hexdigest(canonical(manifest))
     save(dest / "manifest.json", manifest)

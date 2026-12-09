@@ -38,13 +38,16 @@ class TransformTest(unittest.TestCase):
         cfg = read(Path(__file__).with_name("defaults.json"))
         opens = []
         @contextmanager
-        def loaded(device):
+        def loaded(device, *, profile):
             opens.append(device)
             yield lambda text: [text[:text.index(" ") + 1], text[text.index(" ") + 1:]]
             opens.append("closed")
+        def dictionary(word):
+            return (word + "x",)
+        dictionary.first_lemma = lambda w: w + "x"
         with tempfile.TemporaryDirectory() as tmp, patch("transforms.segmenter", loaded), \
                 patch("transforms.runtime_identity", return_value={"device": "cpu"}), \
-                patch("transforms.checked"), patch("transforms.lookup", return_value=lambda w: (w + "x",)):
+                patch("transforms.checked"), patch("transforms.lookup", return_value=dictionary):
             parent = Path(tmp) / "parent"
             child = Path(tmp) / "child"
             options = dict(progress=lambda *args, **kw: None)
@@ -62,7 +65,7 @@ class TransformTest(unittest.TestCase):
                 prepare(samples, child, cfg, previous=parent, **options)
             changed = prepare(samples, Path(tmp)/"changed", {**cfg, "seed": 7}, previous=parent, **options)
             self.assertNotEqual(changed["a", "human"]["signature"], first["a", "human"]["signature"])
-            self.assertEqual(opens.count("cpu"), 2)
+            self.assertEqual(opens.count("cpu"), 1)
 
     def test_asset_and_tokenizer_integrity(self):
         from hashlib import sha256

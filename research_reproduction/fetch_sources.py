@@ -49,7 +49,8 @@ DRIVE_FILES = {
     "mgt1-mono": {"test_set_en_with_label.jsonl": "1zd6Q0kGIk5CcDMIKKGktnSSZ7Zh0iiPt"},
     "mgt1-multi": {"test_set_multilingual_with_label.jsonl": "1pV5L3OEmGsQqWHQ_XPvvkoZeCV10L3Jt"},
     "semeval24-mono": {"subtaskA_monolingual.jsonl": "1-TN7sfSK1BuYHXlqxHHfwjEIE0JfarPk"},
-    "semeval24-multi": {"subtaskA_multilingual.jsonl": "1ed-n8CeqlFPk73jFLbn2JX7RAa2CiKpw"},
+    "semeval24-multi": {"subtaskA_multilingual.jsonl": "1ed-n8CeqlFPk73jFLbn2JX7RAa2CiKpw",
+                        "additional_information/subtaskA_multilingual.jsonl":"1TNYs7w-oIYCNn3jmMYfhJt0-zYQoCz80"},
 }
 EXPECTED_TEST = {"gpt2": 25000, "outfox": 2000, "autex23-eng": 21832,
                  "autex23-esp": 20129, "mgt1-mono": 73941, "mgt1-multi": 151425}
@@ -59,7 +60,7 @@ UNRESOLVED = {
     "m4": "The survey's English test composition has not been established.",
     "ruatd": "The official public and private test texts require authenticated H/M labels by ID.",
     "dagpap22": "The official competition test requires authenticated real/fake labels by ID.",
-    "pan24": "The official main test contains only 272 distinct human source articles.",
+    "pan24": "Restricted main test. Supply gold sides and a verifiable occurrence-to-source map to evaluate the smaller independent subset (272 distinct human sources reported).",
 }
 PREFERRED_ORDER = ("llmtrace-en", "llmtrace-ru", "gpt2", "mage", "outfox", "tweepfake",
                    "autex23-eng", "autex23-esp", "iberautex", "hc3", "semeval24-mono",
@@ -178,6 +179,11 @@ class Fetcher:
                     shutil.copyfile(cached, target)
                 manifest["download_urls"][name] = url
                 manifest["expected_file_sha256"][name] = filehash(target)
+                if slug == "semeval24-multi":
+                    expected = {"subtaskA_multilingual.jsonl":"525d0d1e30b231356677ff7a4cf1a742189af7b35a5aebe01372cf153f3aad82",
+                                "additional_information/subtaskA_multilingual.jsonl":"d5ec6de82ddb7e5235e5e3237674c603cc65f333d97e79c4ad71210eaee61fa3"}
+                    if manifest["expected_file_sha256"][name] != expected[name]:
+                        raise ValueError(f"SemEval multilingual release identity changed for {name}")
             with closing(native_records(slug, staged)) as records:
                 first = next(records, None)
             if first is None or first["split"] != "test":
