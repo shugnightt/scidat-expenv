@@ -28,7 +28,8 @@ def build(result, run_id, exports, *, timings=None):
     fixed.update("tables/" + s for s in ("summary.json", "summary.csv", "memberships.csv", "windows.csv",
                                          "histogram.csv", "documents.csv"))
     fixed.update("tables/" + name for name in ("distributions.json", "profile-summary.csv",
-                 "profile-summary.json", "profile-memberships.csv", "profile-alignments.json"))
+                 "profile-summary.json", "profile-memberships.csv", "profile-alignments.json",
+                 "dose-analysis.json", "dose-documents.csv", "dose-report.html"))
     if read(result / 'conditions.json').get('profiling') is True:
         fixed.update(PROFILE_SUMMARIES)
         journals = {x.relative_to(result).as_posix() for x in (result / 'profiling').glob('session-*.jsonl')}

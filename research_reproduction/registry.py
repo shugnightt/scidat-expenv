@@ -1,4 +1,14 @@
 """Published track identities and evidence required by their native readers."""
+import json
+from functools import lru_cache
+from pathlib import Path
+
+
+@lru_cache(maxsize=1)
+def source_revisions():
+    return json.loads(Path(__file__).with_name("source-revisions.json").read_text("utf-8"))["tracks"]
+
+
 _RULES = {
     "gpt2": ("English release", "WebText or a size-specific output file", "one JSONL text"),
     "hc3": ("English release", "label in unfiltered full test answers", "one answer"),
@@ -29,4 +39,5 @@ def evidence(slug):
               "research access via TIRA and Zenodo" if slug == "pan24" else "publisher release")
     return {"track_id": slug, "publication": "LLMTrace Table 2" if slug.startswith("llmtrace-") else "Gritsai Table 3",
             "access": access, "partition": "official test", "language_evidence": language,
-            "label_evidence": gold, "document_unit": unit, "classes":["human","machine"]}
+            "label_evidence": gold, "document_unit": unit, "classes":["human","machine"],
+            "historical_release": source_revisions().get(slug)}

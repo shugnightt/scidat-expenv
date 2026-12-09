@@ -168,10 +168,11 @@ class StandardE5:
         if self.device == "auto":
             self.device = "cuda" if torch.cuda.is_available() else "cpu"
         self.model = SentenceTransformer(str(directory), device=self.device, local_files_only=True,
-                                         model_kwargs={"torch_dtype": torch.float32}).eval()
+                                         model_kwargs={"torch_dtype": torch.float32, "use_safetensors": True}).eval()
         self.tok = self.model.tokenizer
         if (self.model.max_seq_length != 512 or self.tok.truncation_side != "right"
-                or not self.model[1].pooling_mode_mean_tokens or self.model[2].__class__.__name__ != "Normalize"):
+                or self.model.default_prompt_name is not None or not self.model[1].pooling_mode_mean_tokens
+                or self.model[2].__class__.__name__ != "Normalize"):
             raise ValueError("Unexpected tokenizer, pooling or normalization in pinned SentenceTransformer")
 
     def document(self, text):

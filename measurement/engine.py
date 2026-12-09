@@ -79,10 +79,12 @@ def configuration(config):
     return cfg
 
 
-def identity(cfg, synthetic):
+def identity(cfg, synthetic, *, standard_e5=True):
     packages = ["numpy", "scipy"] if synthetic else [
-        "numpy", "scipy", "torch", "transformers", "tokenizers", "safetensors", "huggingface-hub", "sentence-transformers",
+        "numpy", "scipy", "torch", "transformers", "tokenizers", "safetensors", "huggingface-hub",
     ]
+    if standard_e5 and not synthetic:
+        packages.append("sentence-transformers")
     runtime = {"python": sys.version.split()[0], "platform": platform.platform(),
                "packages": {p: importlib.metadata.version(p) for p in packages}}
     if not synthetic:
@@ -281,15 +283,19 @@ def component_signatures(method):
     cfg = method["settings"]
     code = method["code_sha256"]
     encoder_settings = {k: cfg[k] for k in ("context_length", "context_margin", "device", "encoder_batch_size")}
-    common = [method["schema"], method["mode"], method["runtime"], code["engine.py"], code["encoders.py"], encoder_settings]
+    runtime = method["runtime"]
+    packages = runtime["packages"]
+    shared_runtime = {**runtime, "packages": {k:v for k,v in packages.items() if k != "sentence-transformers"}}
+    common = [method["schema"], method["mode"], shared_runtime, code["engine.py"], code["encoders.py"], encoder_settings]
     token = digest([common, method["models"].get("token")])
     global_keys = ("phd_min_points", "phd_scales", "phd_repeats", "phd_alpha", "mle_k",
                    "seed", "seed_policy", "phd_estimator", "notebook_min_points", "distance_dense_mib", "distance_tile")
     window_keys = ("tts_width", "tts_stride", "tts_phd_min_points", "seed", "seed_policy", "distance_dense_mib", "distance_tile")
+    text = digest([common, method["models"].get("text"), code["geometry.py"]])
     return {"encoder": token,
             "global": digest([token, code["geometry.py"], code["tts.py"], {k: cfg[k] for k in global_keys}]),
             "windows": digest([token, code["geometry.py"], code["tts.py"], {k: cfg[k] for k in window_keys}]),
-            "shifts": digest([common, method["models"].get("text"), code["geometry.py"]])}
+            "shifts": text, "standard": digest([text, "standard", packages.get("sentence-transformers")])}
 
 
 def measure(samples, output_dir: Path, config: dict, *, progress, synthetic=False, previous=None, metrics=None):
@@ -304,7 +310,8 @@ def measure(samples, output_dir: Path, config: dict, *, progress, synthetic=Fals
     shift_metrics = wanted & {"delta_shift", "kl_shuffle"}
     output_dir = Path(output_dir)
     base = output_dir / "measurement-checkpoints"
-    method = identity(cfg, synthetic)
+    standard_e5 = bool(shift_metrics) and any(SHIFT_PROFILES[n][0] == "standard" for n in cfg["shift_profiles"])
+    method = identity(cfg, synthetic, standard_e5=standard_e5)
     method.update(metrics=sorted(wanted), transformations=config.get("transforms", {}))
     if method["transformations"].get("lexical_profile") == "historical_v2" and cfg["shift_profiles"] != ["main"]:
         raise ValueError("Historical lexical procedure requires shift_profiles=['main']")
@@ -373,24 +380,29 @@ def measure(samples, output_dir: Path, config: dict, *, progress, synthetic=Fals
                         change = transformed[key]
                         profiles = row.setdefault("shift_profiles", {})
                         row["transformation_signature"] = change.get("signature")
-                        row["perturbation_trace"] = change.get("perturbation_trace", {})
+                        for trace_name, field in (("perturbation_trace","perturbation_trace"),
+                                                  ("fixed_density_trace","fixed_perturbation"),
+                                                  ("public_lexical_trace","public_perturbation")):
+                            row[trace_name] = {k:v for k,v in change.get(field, {}).items()
+                                               if k not in ("selected_positions","substitutions")}
                         for profile_id in cfg["shift_profiles"]:
                             mode, lex, shuffle = SHIFT_PROFILES[profile_id]
                             if (mode == "standard") != (role == "standard"):
                                 continue
                             if not shuffle and "delta_shift" not in shift_metrics:
                                 continue
+                            embedding_signature = hashes["standard" if mode == "standard" else "shifts"]
 
                             def resolve(name, text, calculate):
                                 text_hash = sha256(text.encode())
-                                dependency = digest([hashes["shifts"], mode, text_hash])
+                                dependency = digest([embedding_signature, mode, text_hash])
                                 return checkpoint(directory, f"e5-{mode}-{text_hash}", dependency, calculate, parent)
 
                             def calculate_profile():
                                 return shifts(model, sample["text"], change, resolve=resolve, mode=mode,
                                               lexical=lex, shuffle=shuffle, metrics=shift_metrics)
 
-                            combined = digest([hashes["shifts"], profile_id, sorted(shift_metrics), change.get("signature"),
+                            combined = digest([embedding_signature, profile_id, sorted(shift_metrics), change.get("signature"),
                                                {k: sha256(change[k].encode()) if change.get(k) is not None else None
                                                 for k in (lex, shuffle) if k is not None}])
                             filename = "shifts" if profile_id == "main" else "shifts-" + profile_id

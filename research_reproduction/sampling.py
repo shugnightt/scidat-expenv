@@ -311,6 +311,17 @@ def prepare_dataset(slug, root, dest, cfg):
             raise ValueError("Unexpected PAN source map for another track")
         native = pan_sources(native,root,source["published_pan_sources"],digests)
     records, stats, issues = select(native, slug, cfg, dest)
+    if cfg.get("selection") == "official-ru-en-v2" and cfg.get("mode") == "research":
+        prior = registered.get("historical_release")
+        if prior:
+            matches = [name for name in ("test_file_sha256","enriched_test_file_sha256") if
+                       name in prior and all(digests.get(file)==h for file,h in prior[name].items())]
+            stats["historical_release_match"] = matches
+            if not matches and records:
+                # Alternative confirmed releases may be measured under their own run ID.
+                # Keep the fixed calibration population tied to the verified publisher files.
+                issues.append("Test bytes differ from the registered release; supplemental track only")
+                stats["selection_scope"] = "supplementary_other_release"
     if original != inventory(root):
         raise ValueError(f"{slug}: source files changed during preparation")
     expected = registered.get("expected_splits", [])

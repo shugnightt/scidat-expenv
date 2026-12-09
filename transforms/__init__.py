@@ -1,5 +1,6 @@
 """Reproducible SaT sentence permutations and lexical substitutions."""
 from contextlib import ExitStack
+from importlib.metadata import version
 from pathlib import Path
 import random
 import re
@@ -97,16 +98,23 @@ def prepare(samples, output_dir, config, *, progress, synthetic=False, previous=
     sf, pf = cfg["shuffle_fraction"], cfg["synonym_fraction"]
     if not (0 <= sf <= 1 and 0 <= pf <= 1):
         raise ValueError("Доли преобразований должны лежать в [0,1]")
+    metrics = sorted(metrics)
+    want_lex = "delta_shift" in metrics
+    want_shuffle = "kl_shuffle" in metrics
     requested_device = config.get("measurement", {}).get("device", "auto")
-    runtime = {"device": "synthetic"} if synthetic else runtime_identity(requested_device)
+    runtime = {"device": "synthetic"} if synthetic else (
+        runtime_identity(requested_device) if want_shuffle else {"device": "cpu"})
+    lexicon_runtime = {}
+    if want_lex and not synthetic:
+        languages = {s["lang"] for s in samples}
+        packages = ({"nltk"} if "en" in languages else set()) | (
+            {"ruwordnet", "sqlalchemy"} if "ru" in languages else set())
+        lexicon_runtime = {name:version(name) for name in sorted(packages)}
     historical = cfg["lexical_profile"] == "historical_v2"
     if cfg["lexical_profile"] not in ("historical_v2", "eligible_words_v1"):
         raise ValueError("Unknown dictionary perturbation profile")
     sat_profile = cfg.get("sat_model", "sat-12l-sm")
     assets = assets_for(sat_profile)
-    metrics = sorted(metrics)
-    want_lex = "delta_shift" in metrics
-    want_shuffle = "kl_shuffle" in metrics
     segmentation_method = hexdigest(canonical([assets, runtime, filehash(module / "sat.py"),
                                                "synthetic-v1" if synthetic else "wtpsplit"]))
     density = None
@@ -115,7 +123,7 @@ def prepare(samples, output_dir, config, *, progress, synthetic=False, previous=
         density = verify_calibration(cfg["dose_calibration"], synthetic)
     method = hexdigest(canonical({
         "assets": assets, "settings": cfg, "runtime": runtime, "metrics": metrics,
-        "grammar": GRAMMAR, "rng": "python_random_MT19937",
+        "grammar": GRAMMAR, "rng": "python_random_MT19937", "lexicon_runtime": lexicon_runtime,
         "code": {name: filehash(module / name) for name in ("__init__.py", "sat.py", "dictionaries.py", "lexical.py")},
         "lexicons": {} if synthetic else {lang: spec[2] for lang, spec in FILES.items()},
     }))

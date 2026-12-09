@@ -8,6 +8,7 @@ from measurement.statistics import index_shuffle, tts_histogram
 from research_reproduction import benchmark, experiment, export
 from research_reproduction.data_a import _semeval_languages
 from research_reproduction.report import build_report
+from research_reproduction.fetch_sources import Fetcher
 from research_reproduction.sampling import catalog, select
 from research_reproduction.smoke import fixture
 from research_reproduction.targets import calibration, compare_target, freeze, verify_targets
@@ -80,6 +81,18 @@ class FinalBenchmarkTest(unittest.TestCase):
 
     def test_registered_source_metadata(self):
         self.assertEqual(len(catalog()),20)
+        self.assertEqual(sum(bool(m["historical_release"]) for m in catalog().values()),14)
+        with tempfile.TemporaryDirectory() as tmp:
+            fetcher = Fetcher(Path(tmp))
+            sha = hexdigest(b"original")
+            def download(path):
+                path.write_bytes(b"original")
+            revision, urls = fetcher.web_files("outfox",catalog()["outfox"])
+            self.assertTrue(all(revision in u for u in urls.values()))
+            cached = fetcher.cached("fixture:official",download,sha)
+            cached.write_bytes(b"corrupt")
+            self.assertEqual(filehash(fetcher.cached("fixture:official",download,sha)),sha)
+            self.assertEqual(len(list(fetcher.cache.glob("*.damaged-*"))),1)
         gold = [{"id":1,"text":"exact","label":0}]
         extra = [{"text":"exact","label":0,"domain":"outfox"}]
         self.assertEqual(list(_semeval_languages(gold,extra))[0]["language"],"en")
@@ -108,6 +121,8 @@ class FinalBenchmarkTest(unittest.TestCase):
         self.assertEqual(derived["kl_shuffle"]["common_shift_tracks"]["median"],.1)
         self.assertTrue(derived["kl_tts"]["preliminary"])
         obj = {"type":"scidat-benchmark-targets","schema":1,"mode":"research","backend":"live",
+               "benchmark_id":"synthetic-target-validation","registry_size":len(datasets),
+               **dict.fromkeys(("benchmark_archive_sha256","benchmark_receipt_sha256","input_manifest_sha256","summary_sha256"),"a"*64),
                "tracks_requested":list(datasets),"metrics":derived}
         obj["sha256"] = hexdigest(canonical(obj))
         self.assertEqual(compare_target(obj,"delta_shift",-.4,profiles["delta_shift"]["sha256"])["status"],"passed")

@@ -9,6 +9,19 @@ from scipy.stats import wasserstein_distance
 from pipeline.io import canonical
 
 
+def delta_shift(mean_h, mean_g):
+    """Signed reaction, scientific missing reason, and direction of a logarithmic limit."""
+    if mean_h is None or mean_g is None:
+        return None, "missing_class_observations", None
+    if not all(math.isfinite(x) and 0 <= x <= 2 for x in (mean_h, mean_g)):
+        raise ValueError("Invalid mean cosine distance")
+    if mean_h == 0 or mean_g == 0:
+        direction = ("undefined" if mean_h == mean_g else
+                     "negative_infinity" if mean_h == 0 else "positive_infinity")
+        return None, "nonpositive_mean", direction
+    return math.log(mean_h) - math.log(mean_g), None, None
+
+
 def tts_histogram(h, g, *, bins=12, edges=None, alphas=(0.5, 1e-6)):
     h, g = (np.array(list(group), dtype=np.float64) for group in (h, g))
     both = np.concatenate((h, g))

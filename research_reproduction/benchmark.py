@@ -1,12 +1,11 @@
 """Official RU/EN benchmark. The paired and independent routes share document measurement."""
-import math
 from pathlib import Path
 from time import monotonic
 
 import numpy as np
 
 from pipeline.io import canonical, filehash, hexdigest, read, save, write_bytes
-from measurement.statistics import index_shuffle, tts_histogram
+from measurement.statistics import delta_shift, index_shuffle, tts_histogram
 from .sampling import catalog, checked_manifest, stream_jsonl
 
 FIELDS = {"kl_tts":"tts", "phd_human":"phd", "phd_machine":"phd", "mle":"mle",
@@ -49,11 +48,13 @@ def _observation(row, metric):
     field = FIELDS[metric]
     obs = {"source_id":row["source_id"], "origin":row["origin"], "text_sha256":row["text_sha256"],
            "measurement_signature":row["measurement_signature"],
-           field:row[field], "reasons":[s for s in row["reasons"] if s.startswith(field + ":")]}
+           field:row[field], "reasons":[s for s in (*row["reasons"], *row.get("diagnostic_reasons",[])) if s.startswith(field + ":")]}
     if metric in {"delta_shift","kl_shuffle"}:
         obs["transformation_signature"] = row["transformation_signature"]
         if metric=="delta_shift":
             obs["dose"] = {k:v for k,v in row.get("perturbation_trace",{}).items() if k != "substitutions"}
+            for name in ("fixed_density_trace","public_lexical_trace"):
+                obs[name] = {k:v for k,v in (row.get(name) or {}).items() if k != "substitutions"}
         obs["shift_profiles"] = {name:{field:profile.get(field),
                                    **{k:profile.get(k) for k in ("signature","encoder","lexical_operator","sentence_operator")},
                                    "reasons":[s for s in profile.get("reasons",[])
@@ -159,14 +160,7 @@ def _reduce(rows, field):
 def _delta(groups):
     means = {label:_reduce(rows,"perturbation") for label,rows in groups.items()}
     h, g = (means[label]["mean"] for label in CLASSES)
-    value, reason, limit = None, None, None
-    if h is None or g is None:
-        reason = "missing_class_observations"
-    elif min(h,g) <= 0:
-        reason = "nonpositive_mean"
-        limit = "undefined" if h == g else "negative_infinity" if h == 0 else "positive_infinity"
-    else:
-        value = math.log(h) - math.log(g)
+    value, reason, limit = delta_shift(h,g)
     return {"delta_shift":value,"delta_shift_abs":abs(value) if value is not None else None,
             "delta_shift_reason":reason,"delta_shift_limit":limit,"perturbation_means":means}
 
@@ -262,8 +256,9 @@ def summarize_tracks(run, cfg):
                 field = FIELDS[metric]
                 dst[field] = obs[field]
                 dst[field+"_reasons"] = obs["reasons"]
-                if "dose" in obs:
-                    dst["dose"] = obs["dose"]
+                for trace in ("dose","fixed_density_trace","public_lexical_trace"):
+                    if trace in obs:
+                        dst[trace] = obs[trace]
                 if "fit" in obs:
                     dst[field+"_fit"] = obs["fit"]
                 for k in ("window_coverage","token_coverage"):

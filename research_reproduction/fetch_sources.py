@@ -15,7 +15,7 @@ from importlib.util import find_spec
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Lock
-from time import sleep
+from time import sleep, time_ns
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
@@ -96,9 +96,11 @@ class Fetcher:
         self.download_locks = defaultdict(Lock)
         self.specs = catalog()
 
-    def cached(self, url, download):
+    def cached(self, url, download, expected):
         path = self.cache / hexdigest(url.encode())
         with self.download_locks[url]:
+            if path.is_file() and filehash(path)!=expected:
+                path.rename(path.with_suffix(f".damaged-{time_ns()}"))
             if not path.is_file():
                 with TemporaryDirectory(dir=self.cache, prefix=".pending-") as temporary:
                     target = Path(temporary) / "download"
@@ -108,10 +110,12 @@ class Fetcher:
                     with target.open("rb") as stream:
                         if stream.read(70).startswith(b"version https://git-lfs.github.com/spec/"):
                             raise ValueError(f"Received a Git LFS pointer in place of {url}")
+                    if filehash(target)!=expected:
+                        raise ValueError(f"Downloaded bytes differ from the pinned test release at {url}")
                     target.replace(path)
         return path
 
-    def drive(self, file_id):
+    def drive(self, file_id, expected):
         if find_spec("gdown") is None:
             raise RuntimeError("Official Google Drive sources require optional gdown==6.1.0")
         url = f"https://drive.google.com/file/d/{file_id}/view"
@@ -122,7 +126,7 @@ class Fetcher:
             if result.returncode:
                 raise OSError(f"Google Drive file {file_id}: {result.stderr.strip()}")
 
-        return self.cached(url, download), url
+        return self.cached(url, download, expected), url
 
     def web_files(self, slug, spec):
         revision = spec["revision"]
@@ -133,20 +137,18 @@ class Fetcher:
             names = [f"{model}.test.jsonl" for model in GPT2_FILES]
             return revision, {name: f"{GPT2_URL}/{name}" for name in names}
         repo = spec["source"].removeprefix("https://github.com/")
-        result = subprocess.run(["git", "ls-remote", spec["source"], "HEAD"], capture_output=True,
-                                check=True, text=True, timeout=45,
-                                env={**os.environ, "GIT_TERMINAL_PROMPT": "0"})
-        revision = result.stdout.split("\t", 1)[0].strip()
+        revision = spec["historical_release"]["revision"]
         if not re.fullmatch(r"[a-f0-9]{40}", revision):
             raise ValueError(f"Could not resolve a Git revision for {repo}")
         host = f"https://raw.githubusercontent.com/{repo}/{revision}"
         return revision, {local: f"{host}/{source}" for local, source in GITHUB_FILES[slug].items()}
 
     def download_files(self, slug, spec):
+        hashes = spec["historical_release"]["test_file_sha256"]
         if slug in DRIVE_FILES:
-            return spec["revision"], {name: self.drive(file_id) for name, file_id in DRIVE_FILES[slug].items()}
+            return spec["revision"], {name:self.drive(file_id,hashes[name]) for name,file_id in DRIVE_FILES[slug].items()}
         revision, urls = self.web_files(slug, spec)
-        files = {name: (self.cached(url, lambda path: _http_download(url, path)), url)
+        files = {name: (self.cached(url, lambda path: _http_download(url, path), hashes[name]), url)
                  for name, url in urls.items()}
         return revision, files
 
@@ -179,11 +181,9 @@ class Fetcher:
                     shutil.copyfile(cached, target)
                 manifest["download_urls"][name] = url
                 manifest["expected_file_sha256"][name] = filehash(target)
-                if slug == "semeval24-multi":
-                    expected = {"subtaskA_multilingual.jsonl":"525d0d1e30b231356677ff7a4cf1a742189af7b35a5aebe01372cf153f3aad82",
-                                "additional_information/subtaskA_multilingual.jsonl":"d5ec6de82ddb7e5235e5e3237674c603cc65f333d97e79c4ad71210eaee61fa3"}
-                    if manifest["expected_file_sha256"][name] != expected[name]:
-                        raise ValueError(f"SemEval multilingual release identity changed for {name}")
+                expected = spec["historical_release"]["test_file_sha256"]
+                if manifest["expected_file_sha256"][name] != expected[name]:
+                    raise ValueError(f"{slug}/{name}: downloaded bytes differ from the pinned test release")
             with closing(native_records(slug, staged)) as records:
                 first = next(records, None)
             if first is None or first["split"] != "test":

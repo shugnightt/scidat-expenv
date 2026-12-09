@@ -26,7 +26,7 @@ def render(run, output):
     sizes, samples = _stats(refs,tracks,"sample")
     table(output/"dataset-statistics.csv",samples[0].keys(),samples)
     stats_rows, controls, comparable = [], [], {}
-    literature, descriptive = [], []
+    descriptive = []
     for slug,ref in by_id.items():
         entry = tracks.get(slug,{})
         m = entry.get("metrics",{})
@@ -78,7 +78,10 @@ def render(run, output):
     for name in sorted({r["profile"] for r in stats_rows}):
         for metric in METRICS:
             for alpha in ((.5,1e-6) if metric=="kl_tts" else (None,)):
-                eligible = set(calibration_rows[metric]["included"])
+                eligible = (set(calibration_rows[metric]["included"]) if metric=="kl_tts" else
+                            {slug for slug,e in tracks.items() if e.get("statistics",{}).get("selection_scope")
+                             in {"full_bilingual","full_monolingual"} and all(
+                                 e["statistics"]["sample"]["by_label"].get(c)==500 for c in ("human","machine"))})
                 subset = [r for r in stats_rows if r["scope"]=="ALL" and r["metric"]==metric and r["profile"]==name
                           and r["dataset"] in eligible and r["alpha"]==alpha and r["value"] is not None]
                 if subset:

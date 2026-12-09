@@ -1,14 +1,13 @@
 """Uncertainty of independent benchmark track estimates from verified document observations."""
 import argparse
 import json
-import math
 from collections import defaultdict
 from pathlib import Path
 
 import numpy as np
 
 from measurement.bootstrap import ALIGNMENTS, BOOTSTRAP_SEED, ORIGINS, REPEATS, bootstrap_index, make_schedule
-from measurement.statistics import tts_histogram
+from measurement.statistics import delta_shift, tts_histogram
 from pipeline.io import canonical, hexdigest, lock, read, save
 from .export import verified_benchmark, verified_documents
 from .targets import METRICS
@@ -78,8 +77,8 @@ def track_intervals(docs, edges, bins, epsilon, *, repeats=REPEATS, alignments=A
         means = []
         for o in ORIGINS:
             weights = counts[fields["perturbation"][o]]
-            means.append(float(weights @ arrays["perturbation"][o])/sum(weights) if weights.any() else 0)
-        values["delta_shift"].append(math.log(means[0])-math.log(means[1]) if min(means)>0 else None)
+            means.append(float(weights @ arrays["perturbation"][o])/sum(weights) if weights.any() else None)
+        values["delta_shift"].append(delta_shift(*means)[0])
         values["kl_shuffle"].append(bootstrap_index(schedules,{o:counts[available[o]] for o in ORIGINS},epsilon))
     result = {}
     for metric, series in values.items():

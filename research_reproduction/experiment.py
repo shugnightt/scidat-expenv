@@ -29,6 +29,7 @@ def progress(run, stage, event, **details):
 def code_identity():
     root = PACKAGE.parent
     files = [p for p in PACKAGE.glob("*.py") if not p.name.startswith("report")]
+    files.append(PACKAGE/"source-revisions.json")
     for folder in ("measurement", "transforms"):
         files.extend(p for p in (root / folder).glob("*.py") if not p.name.startswith("test_"))
         files.extend((root / folder).glob("*.json"))

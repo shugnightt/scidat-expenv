@@ -1,10 +1,11 @@
 """Freeze one threshold per metric from a verified independent benchmark ZIP."""
 import argparse
 import math
+import re
 import statistics
 from pathlib import Path
 
-from pipeline.io import canonical, filehash, hexdigest, lock, read, save
+from pipeline.io import canonical, filehash, hexdigest, identifier, lock, read, save
 from .sampling import catalog
 
 METRICS = ("kl_tts", "delta_shift", "kl_shuffle")
@@ -96,16 +97,29 @@ def verify_targets(path_or_dict):
             hexdigest(canonical({k:v for k,v in obj.items() if k!="sha256"}))!=obj.get("sha256")
             or set(obj["metrics"])!=set(METRICS)):
         raise ValueError("Invalid threshold artifact identity or integrity")
+    identifier(obj.get("benchmark_id"))
+    if any(not re.fullmatch(r"[a-f0-9]{64}",str(obj.get(key,""))) for key in
+           ("benchmark_archive_sha256","benchmark_receipt_sha256","input_manifest_sha256","summary_sha256")):
+        raise ValueError("Threshold artifact missing benchmark provenance")
+    registry = set(catalog())
+    requested = obj.get("tracks_requested",[])
+    if obj.get("registry_size")!=len(registry) or len(requested)!=len(set(requested)) or set(requested)-registry:
+        raise ValueError("Invalid threshold coverage")
     for metric,item in obj["metrics"].items():
         profile = item["profile"]
-        if (profile["sha256"] != hexdigest(canonical(profile["settings"])) or item["operator"]!="<="
+        if (profile["sha256"] != hexdigest(canonical(profile["settings"])) or not profile.get("id") or item["operator"]!="<="
                 or item["transform"]!=("abs" if metric=="delta_shift" else "identity")):
             raise ValueError("Invalid threshold metric profile")
+        observed = item["observations"]
+        included = {k for k,r in observed.items() if not r["reason"]}
+        if (set(observed)!=registry or included!=set(item["included"]) or len(item["included"])!=len(included)
+                or item["n_tracks"]!=len(included) or item["omitted"]!={k:r["reason"] for k,r in observed.items() if k not in included}):
+            raise ValueError("Invalid threshold inclusion ledger")
         if item["value"] is None:
             if not item["reason"]:
                 raise ValueError("Missing threshold must carry a reason")
         elif (obj["mode"]!="research" or obj["backend"]!="live" or item["reason"] or
-              set(obj["tracks_requested"]) != set(catalog()) or not _finite(item["value"]) or item["value"]<0
+              set(requested) != registry or not _finite(item["value"]) or item["value"]<0
               or item["value"]!=_median({k:item["observations"][k]["value"] for k in item["included"]})):
             raise ValueError("Invalid benchmark median")
     return obj
@@ -119,7 +133,7 @@ def compare_target(targets, metric, value, profile_sha256):
     item = verify_targets(targets)["metrics"][metric]
     threshold = item["value"]
     status, passed = "threshold_unavailable", None
-    if item["profile"]["sha256"]!=profile_sha256:
+    if threshold is not None and item["profile"]["sha256"]!=profile_sha256:
         status = "incomparable"
     elif threshold is not None:
         if value is None:

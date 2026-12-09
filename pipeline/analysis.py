@@ -7,7 +7,7 @@ from pathlib import Path
 
 import numpy as np
 from scipy.special import rel_entr
-from measurement.statistics import tts_histogram, index_shuffle
+from measurement.statistics import delta_shift, tts_histogram, index_shuffle
 
 from measurement.geometry import windows
 from .profiling import span
@@ -260,12 +260,8 @@ def summarize(scope, memberships, pairs, cfg, *, edges=None, evidence=None):
         evidence["index_shuffle"] = indexed
     with span('analysis.delta_shift', scope=scope, metric="delta_shift"):
         hm, gm = record["perturbation_human_mean"], record["perturbation_generated_mean"]
-        if min(hm,gm) > 0:
-            record["delta_shift"] = math.log(hm) - math.log(gm)
-        else:
-            record["delta_shift_reason"] = "nonpositive_mean_perturbation"
-            record["delta_shift_limit"] = ("negative_infinity" if gm > 0 else
-                                           "positive_infinity" if hm > 0 else "indeterminate_0_over_0")
+        record["delta_shift"], reason, record["delta_shift_limit"] = delta_shift(hm, gm)
+        record["delta_shift_reason"] = "nonpositive_mean_perturbation" if reason == "nonpositive_mean" else reason
     with span('analysis.klshuffle', scope=scope, metric="klshuffle", direction="human_to_generated"):
         x, y = by["human"]["shuffle"], by["generated"]["shuffle"]
         if min(x.sum(), y.sum()) > 0:
@@ -358,7 +354,9 @@ def analyze(result_dir: Path, config: dict):
     save(out / "distributions.json", evidence)
     if "measurement" in config:
         from .profile_analysis import profile_tables
+        from .dose_report import dose_report
         profile_tables(out, memberships, pairs, cfg, config["measurement"].get("shift_profiles", ["main"]))
+        dose_report(out, memberships, pairs, config)
     with span('analysis.write.summary_json'):
         save(out / "summary.json", summary)
     with span('analysis.write.summary_csv'):

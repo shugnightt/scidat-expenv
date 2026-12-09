@@ -9,7 +9,7 @@
 ```bash
 bash setup-server.sh
 .venv/bin/python -m zipfile -e exports/acceptance-2ru-2en-v1.zip datasets
-.venv/bin/python run.py start --dataset datasets/acceptance-2ru-2en-v1 --run acceptance-001
+.venv/bin/python run.py start --dataset datasets/acceptance-2ru-2en-v1 --run acceptance-001 --config profiles/final.json
 .venv/bin/python run.py status --run acceptance-001
 ```
 

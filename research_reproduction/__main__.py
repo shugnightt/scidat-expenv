@@ -1,9 +1,13 @@
 """CLI for independent dataset-quality reproduction. See research_reproduction/README.md."""
 import argparse
 import json
+import os
 import sys
 from pathlib import Path
 from time import monotonic
+
+os.environ.setdefault("USE_TF", "0")
+os.environ.setdefault("USE_FLAX", "0")
 
 from pipeline.io import filehash, identifier, lock
 from . import experiment

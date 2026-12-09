@@ -1,8 +1,7 @@
 """Pair each control with the main observation on the same balanced document identities."""
-import math
 import numpy as np
 
-from measurement.statistics import index_shuffle
+from measurement.statistics import delta_shift, index_shuffle
 from .analysis import balance, divergence
 from .io import save, table
 
@@ -46,10 +45,7 @@ def profile_tables(out, memberships, pairs, config, profile_ids):
                     if n < 2:
                         row["reason"] = "fewer_than_two_pairs"
                     elif field == "perturbation":
-                        if min(row["mean_h"], row["mean_g"]) > 0:
-                            row["delta_shift"] = math.log(row["mean_h"]) - math.log(row["mean_g"])
-                        else:
-                            row["reason"] = "nonpositive_mean_perturbation"
+                        row["delta_shift"], row["reason"], _ = delta_shift(row["mean_h"], row["mean_g"])
                     else:
                         idx = index_shuffle([dict(source_id=m["source_id"], lang=m["lang"], origin=o,
                                                   shuffle=values[m["source_id"], o][index])

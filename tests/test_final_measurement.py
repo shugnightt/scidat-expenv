@@ -11,6 +11,8 @@ from measurement.encoders import document_embedding, encoder
 from measurement.engine import configuration, measure
 from measurement.bootstrap import bootstrap_index, draws_for, make_schedule, ORIGINS
 from measurement.statistics import index_shuffle
+from pipeline.dose_report import dose_report
+from pipeline.io import read, save, table
 from measurement.geometry import cosine_shift, Distances, mle, phd
 from measurement.profiles import metric_profiles
 from transforms import shuffle
@@ -19,6 +21,27 @@ from transforms.lexical import inventory, public_substitute, substitute_availabl
 
 
 class FinalMeasurement(unittest.TestCase):
+    def test_dose_report_preserves_denominators_and_null_panel(self):
+        m = {"source_id":"A","lang":"en","quintile":2,"status":"ok","source_chars":12,"generated_chars":14}
+        trace = {"A":2,"N":3,"k":1,"A_over_N":2/3,"k_over_N":1/3,"k_over_A":.5}
+        encoder = {"original":{"n_tokens":7,"tokens_covered":7,"truncated_tokens":0},
+                   "perturbed":{"input_sha256":"a"*64}}
+        pairs = {("A",o):{"text_sha256":"b"*64,"perturbation_trace":trace,"shift_profiles":{
+                 "main":{"perturbation":0,"e5_coverage":encoder,"reasons":[]}}} for o in ORIGINS}
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp)
+            table(path/"profile-memberships.csv",("profile","source_id","metric","status"),
+                  [{"profile":"main","source_id":"A","metric":"perturbation","status":"ok"}])
+            save(path/"profile-summary.json",[])
+            dose_report(path,[m],pairs,{"measurement":{"shift_profiles":["main"]}})
+            result = read(path/"dose-analysis.json")
+            self.assertEqual(result["calibration"]["status"],"not_calibrated")
+            for group in result["groups"]:
+                self.assertEqual(group["mean_shift"],0)
+                self.assertEqual(group["average_dose"],1/3)
+                self.assertEqual(group["token_coverage"],1)
+            self.assertTrue((path/"dose-report.html").is_file())
+
     def test_partial_mle_keeps_each_k(self):
         cfg = configuration({})
         result = mle(Distances(np.arange(16.)[:,None],cfg),cfg)

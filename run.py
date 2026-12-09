@@ -15,6 +15,8 @@ ROOT = Path(__file__).resolve().parent
 
 def runtime_environment(read_key):
     runtime = ROOT / ".runtime"
+    os.environ.setdefault("USE_TF", "0")
+    os.environ.setdefault("USE_FLAX", "0")
     for name, subdir in (("HF_HOME", "huggingface"), ("HF_HUB_CACHE", "huggingface/hub"),
                          ("TORCH_HOME", "torch"), ("NLTK_DATA", "lexicons"),
                          ("XDG_CACHE_HOME", "cache")):

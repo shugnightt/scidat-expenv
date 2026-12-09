@@ -2,7 +2,6 @@
 import argparse
 import csv
 import io
-import math
 from pathlib import Path
 
 import numpy as np
@@ -10,7 +9,7 @@ import numpy as np
 from pipeline.io import canonical, filehash, hexdigest, identifier, lock, read, save
 from pipeline.segment_source import documents, open_parent
 from research_reproduction.targets import compare_target
-from .statistics import _rank, tts_histogram
+from .statistics import _rank, delta_shift, tts_histogram
 
 
 ORIGINS = ("human", "generated")
@@ -112,7 +111,7 @@ def samples(pairs, edges, alpha, epsilon, *, repeats=REPEATS, alignments=ALIGNME
         hists = tts_histogram(h, g, bins=len(edges)-1, edges=edges, alphas=(alpha,))
         hm,gm = (np.dot(v,draw) / len(pairs) for v in arrays["perturbation"])
         rows.append({"kl_tts":hists["profiles"][0]["value"],
-                     "delta_shift": math.log(hm)-math.log(gm) if min(hm,gm)>0 else None,
+                     "delta_shift": delta_shift(hm,gm)[0],
                      "kl_shuffle": bootstrap_index(schedules, dict.fromkeys(ORIGINS, draw), epsilon)})
     return rows, metadata
 

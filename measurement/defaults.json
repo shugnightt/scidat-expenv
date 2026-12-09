@@ -1,5 +1,5 @@
 {
-  "device": "auto",
+  "device": "cuda",
   "offline_models": true,
   "context_length": 512,
   "context_margin": 64,

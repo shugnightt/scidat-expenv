@@ -77,7 +77,7 @@ def runtime_identity(requested):
     return {"device": device, "gpu": torch.cuda.get_device_name() if device == "cuda" else None,
             "torch": str(torch.__version__), "cuda": torch.version.cuda,
             "packages": {name: version(name) for name in
-                         ("wtpsplit", "transformers", "tokenizers", "numpy", "nltk", "ruwordnet", "sqlalchemy")}}
+                         ("wtpsplit", "transformers", "tokenizers", "numpy")}}
 
 
 def confirmed_ends(text, probabilities, threshold):

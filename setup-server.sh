@@ -8,6 +8,7 @@ export XDG_CACHE_HOME="$runtime/cache" PIP_CACHE_DIR="$runtime/cache/pip"
 export TORCH_HOME="$runtime/torch" NLTK_DATA="$runtime/lexicons"
 export MPLCONFIGDIR="$runtime/matplotlib" TMPDIR="$runtime/tmp"
 export HF_HUB_DISABLE_TELEMETRY=1 PIP_DISABLE_PIP_VERSION_CHECK=1
+export USE_TF=0 USE_FLAX=0
 mkdir -p "$TMPDIR"
 server_python="${SCIDAT_PYTHON:-python3.12}"
 "$server_python" -m venv --system-site-packages .venv

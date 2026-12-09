@@ -145,7 +145,7 @@ def metric_section(results):
 Прочерк означает, что значение отсутствует.</p>{explanation}</section>"""
 
 
-def controls_section(path, results):
+def controls_section(path, results, targets):
     profile_file = path / "tables/profile-summary.json"
     if not profile_file.is_file():
         return ""
@@ -159,9 +159,23 @@ def controls_section(path, results):
                           ([value(row[k]) for k in ("control","profile","metric","scope","n_pairs","mean_h",
                             "mean_g","delta_shift","paired_kl","index_kl","reason")] for row in read(profile_file)),
                           "Сопоставление на одних статьях")
+    evidence = read(path / "tables/distributions.json")
+    diagnostic = []
+    bound = next((r["limit"] for r in targets["rows"] if r["metric"] == "kltts" and r["pass"] is not None), None)
+    for row in results:
+        for item in evidence.get(row["scope"], {}).get("leave_one_tail_pair_out", []):
+            estimates = {p["alpha"]: p["kltts"] for p in item["profiles"]}
+            change = None
+            if row["scope"] == "ALL" and bound is not None and row["pseudocount"] == 0.5:
+                change = "да" if (estimates[0.5] <= bound) != (row["kltts"] <= bound) else "нет"
+            diagnostic.append(tuple(value(v) for v in (row["scope"],item["source_id"],item["human_tts"],
+                              item["generated_tts"],estimates[0.5],estimates[1e-6],change)))
+    tail_table = html_table(("Срез","Исключённая пара","TTS H","TTS G","KL_TTS α=0,5","KL_TTS α=10⁻⁶",
+                            "Изменение решения ALL"), diagnostic, "Чувствительность к крайним наблюдениям")
     return (f'<section><h2>Чувствительность к сглаживанию и порядку</h2>{histogram}'
             '<p>Перцентили описывают разброс 128 выравниваний. '
             'Обе оценки KL_TTS используют одни счётчики.</p>'
+            f'<details><summary>Исключение одной пары с крайним TTS на фиксированной сетке</summary>{tail_table}</details>'
             f'<details><summary>Сдвиги по контрольным профилям на общих парах</summary>{controls}</details></section>')
 
 
@@ -286,6 +300,7 @@ def render(path, output_dir=None):
         if conditions.get("profiling"):
             artifacts.append(("profiling/report.html", "Профиль времени и памяти"))
         for name, label in (("distributions.json","Распределения и выравнивания"),
+                            ("dose-report.html","Доступность словарных замен и достигнутая доза"),
                             ("profile-summary.csv","Контрольные профили"), ("profile-memberships.csv","Состав контролей"),
                             ("profile-alignments.json","Расписание индексных оценок")):
             if (path / "tables" / name).is_file():
@@ -300,7 +315,7 @@ def render(path, output_dir=None):
 <nav aria-label="Разделы отчёта"><div class="wrap"><a href="#targets">Цели</a><a href="#metrics-section">Метрики</a>
 <a href="#figures">Графики</a><a href="#statistics">Статистики</a><a href="#corpus">Корпус</a><a href="#data">Данные</a></div></nav>
 <main><dl class="summary">{summary}</dl>
-{target_section(saved_comparison, output)}{metric_section(results)}{controls_section(path, results)}{gallery(charts, path, output)}
+{target_section(saved_comparison, output)}{metric_section(results)}{controls_section(path, results, saved_comparison)}{gallery(charts, path, output)}
 {statistics_section(results)}{corpus_section(results, cohort, members)}
 <section id="data"><h2>Данные запуска</h2><div class="card links" style="margin-top:.85rem">{links}</div></section>
 </main></body></html>"""

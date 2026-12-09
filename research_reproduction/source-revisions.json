@@ -1,0 +1,130 @@
+{
+  "historical_run_id": "gritsai-llmtrace-server-20261208-v1",
+  "schema": 1,
+  "tracks": {
+    "autex23-eng": {
+      "revision": "737e99bb54a938366b8b2be72db520ae97fac03d",
+      "source_passport_sha256": "02cca920cf137bf4529eac980e7488fc812889cf13ace684a5f807a173c554fd",
+      "source_url": "https://huggingface.co/datasets/symanto/autextification2023",
+      "test_file_sha256": {
+        "data/test/subtask_1/en/test.tsv": "983a93d0330adf3b2f200f029d594b1ba328fb2470a4f81b63a50a7fa5bfcd10"
+      }
+    },
+    "autex23-esp": {
+      "revision": "737e99bb54a938366b8b2be72db520ae97fac03d",
+      "source_passport_sha256": "31761b9cc36b680026ab6a0ea96b094b36ed586173cdb1832fe189222a10fc45",
+      "source_url": "https://huggingface.co/datasets/symanto/autextification2023",
+      "test_file_sha256": {
+        "data/test/subtask_1/es/test.tsv": "0adb8f6b4fe680d780bbd1894dd558c6410206b6a0eef4013911ef7410ce59e2"
+      }
+    },
+    "gpt2": {
+      "revision": "output-dataset/v1",
+      "source_passport_sha256": "94c0d14f0135fac96dd2649223b16c3fa270e13adc64ee2b1b75e44082a6c09f",
+      "source_url": "https://github.com/openai/gpt-2-output-dataset",
+      "test_file_sha256": {
+        "large-762M.test.jsonl": "5c02e8138a5306056b5da81e34f0e36cf60a88cbf5d21cb084ccdcdbb6e5f743",
+        "medium-345M.test.jsonl": "26303cbd5d8bce44ee2629c255e5c8159e4e5ab82a794cb5162d652d8d6c100e",
+        "small-117M.test.jsonl": "0c20e04254f54ba1b8dc7d7b8813e899798b673b30cc693f0ec999d95d02cb9b",
+        "webtext.test.jsonl": "934921a11915ffee16ecba791777dafa66cea5fe9cd2ecceb9776a41b1717f4c",
+        "xl-1542M.test.jsonl": "bdcbe320b6a21c9260f7869e08794f6d36dc86312ccebf33eca515f44832a02a"
+      }
+    },
+    "hc3": {
+      "revision": "HC3 2023 English",
+      "source_passport_sha256": "c96aa4c95fefc97033a80d12c08f66796873bbcf57f538bc059ec296b1d7ff2c",
+      "source_url": "https://github.com/Hello-SimpleAI/chatgpt-comparison-detection",
+      "test_file_sha256": {
+        "en_test.csv": "1ac28fcfa592ef80f486646c3e036c5864ca2feaefb2c4f1d921fd1434f29294"
+      }
+    },
+    "iberautex": {
+      "revision": "5c1c380eb27b7a73bb75ee6239ff25db10c144ae",
+      "source_passport_sha256": "3e663c9b6ec0a07c8bb9d8fe70cfbbacd6cc38d42654cbbf54fd769f77ada470",
+      "source_url": "https://huggingface.co/datasets/Genaios/iberautextification",
+      "test_file_sha256": {
+        "data/subtask_1/test.tsv": "9b2d12121ecdb6139da2854d5d1213658273a512d2f1cba67cb998fed32ea986"
+      }
+    },
+    "llmtrace-en": {
+      "revision": "252e21e3dca713bc82bc3c1ef73bf533d7c9fc7e",
+      "source_passport_sha256": "b6d2575466c82a6610ef3d19e233931eaa3fccf6547512a7ee817279f204cc0c",
+      "source_url": "https://huggingface.co/datasets/iitolstykh/LLMTrace_classification",
+      "test_file_sha256": {
+        "test.jsonl": "6d4431a85a70916ba7af5c19f062eed6c277183d7b4bb5c6cea42f520e717f48"
+      }
+    },
+    "llmtrace-ru": {
+      "revision": "252e21e3dca713bc82bc3c1ef73bf533d7c9fc7e",
+      "source_passport_sha256": "aeebc3e933fba490b9d10f9c51df1b36e6b9d34c04f017bba1ee47c66f40e6db",
+      "source_url": "https://huggingface.co/datasets/iitolstykh/LLMTrace_classification",
+      "test_file_sha256": {
+        "test.jsonl": "6d4431a85a70916ba7af5c19f062eed6c277183d7b4bb5c6cea42f520e717f48"
+      }
+    },
+    "mage": {
+      "revision": "342663f0a2b775455c023f5d36a1341ff0ec5402",
+      "source_passport_sha256": "c18a0ca5957db2cf92f585c7e1e5edc53e9a3aa6e3bba531bb66acff1528d916",
+      "source_url": "https://huggingface.co/datasets/yaful/MAGE",
+      "test_file_sha256": {
+        "test.csv": "dcb8a8a8de1459d382ac2da5e0f1c39452e8bc47d186d7393f3ed4308f762ac7"
+      }
+    },
+    "mgt1-mono": {
+      "revision": "Gold release 2024-11-07, Subtask A",
+      "source_passport_sha256": "4f250ef74ff7f17c1cc4bca2e412aa8440ee4e6dd49ba27d480db4460bd5c413",
+      "source_url": "https://github.com/mbzuai-nlp/COLING-2025-Workshop-on-MGT-Detection-Task1",
+      "test_file_sha256": {
+        "test_set_en_with_label.jsonl": "f789ff0f048b8776cf5765ce079da14c87b115e40aaf8ae77cc69c3dca0c46e1"
+      }
+    },
+    "mgt1-multi": {
+      "revision": "Gold release 2024-11-07, Subtask B",
+      "source_passport_sha256": "a8e3bd647247bc1be02e7a421e1be67f0e2d4504635f0be884003022d52370b4",
+      "source_url": "https://github.com/mbzuai-nlp/COLING-2025-Workshop-on-MGT-Detection-Task1",
+      "test_file_sha256": {
+        "test_set_multilingual_with_label.jsonl": "1ff3835f1aeb91fd5674bd772f7c38762f6e93a887f72ad445f23bc4ae5c5c1b"
+      }
+    },
+    "outfox": {
+      "revision": "8dd6bfdec8e24ff6aeecae3015ab663f257e0350",
+      "source_passport_sha256": "87e39937e66391e572ee58301dd6ac017751abf2667542b8bbf9fc59596c667f",
+      "source_url": "https://github.com/ryuryukke/OUTFOX",
+      "test_file_sha256": {
+        "chatgpt/test/test_humans.pkl": "62c6e3ec8c7c1519b51573ac18bc3504957015c2326ad5137faaed33f098ea64",
+        "chatgpt/test/test_lms.pkl": "6e4d3d5abfaea3aae925cd5e2c178c1108bcf6e4682a166621d22ded4db47cb8",
+        "flan_t5_xxl/test/test_lms.pkl": "09d9711f15f31c89bd9e60ec3eac154b1e1e44640e66b8df2ea6bc09690a8fc8",
+        "text_davinci_003/test/test_lms.pkl": "386f9d1c6286ac03f4cb05edf5bff9bd77979ec0289e9c37de08a17388c8da0b"
+      }
+    },
+    "semeval24-mono": {
+      "revision": "SemEval 2024 task 8 A monolingual",
+      "source_passport_sha256": "fc65a5ce3a26b28279a75cd72e54086ddff02e42356f3d45e168983f02f132c8",
+      "source_url": "https://github.com/mbzuai-nlp/SemEval2024-task8",
+      "test_file_sha256": {
+        "subtaskA_monolingual.jsonl": "689933a6e286265626f2f28b5aa3372cd4b7763e661b6d1de0cb1d9408ba00bc"
+      }
+    },
+    "semeval24-multi": {
+      "enriched_test_file_sha256": {
+        "subtaskA_multilingual.jsonl": "b5c4de67ba103c57bdd2cbe09c73af1a533b227f1b39303fef093629faed96e7"
+      },
+      "enrichment_passport_sha256": "09c34980befadab19a4b4797aa8528ac0e81c678d5718a2b9ffd8b4d78028471",
+      "revision": "SemEval 2024 task 8 A multilingual",
+      "source_passport_sha256": "e419cd04e07570c276db8686701b562aa4aceb35c78796131f11b0fd0d1048fe",
+      "source_url": "https://github.com/mbzuai-nlp/SemEval2024-task8",
+      "test_file_sha256": {
+        "additional_information/subtaskA_multilingual.jsonl": "d5ec6de82ddb7e5235e5e3237674c603cc65f333d97e79c4ad71210eaee61fa3",
+        "subtaskA_multilingual.jsonl": "525d0d1e30b231356677ff7a4cf1a742189af7b35a5aebe01372cf153f3aad82"
+      }
+    },
+    "tweepfake": {
+      "revision": "822f238bb3254a109e4ad969bebb2ab4b0b13f7d",
+      "source_passport_sha256": "a87795ca5b6fe43d0acff958140b75048d28a7e31112f117793668ce79816232",
+      "source_url": "https://github.com/tizfa/tweepfake_deepfake_text_detection",
+      "test_file_sha256": {
+        "test.csv": "57f27a0d48b83aeed787109cbef2bd1f41354b3c6cd5466048cdc98ea79761d5"
+      }
+    }
+  }
+}
