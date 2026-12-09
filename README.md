@@ -71,7 +71,7 @@ python -B -m unittest discover -s tests -v
 
 ## Финальный профиль V2
 
-Для установки и пилота используйте [порядок приёмки 2+2](docs/server-pilot.md). Конфигурация [final.json](profiles/final.json) явно требует CUDA и задаёт все научные параметры при повторном измерении старого архива. Проверка [исторического профиля](profiles/historical-v2.json) требует также `.venv/bin/python -m transforms.provision --model sat-3l-sm --download`.
+Команды развёртывания, результаты проверок, квитанции и ограничения собраны в [протоколе передачи финальной среды](docs/final-acceptance.md). Для установки и пилота используйте [порядок приёмки 2+2](docs/server-pilot.md). Конфигурация [final.json](profiles/final.json) явно требует CUDA и задаёт все научные параметры при повторном измерении старого архива. Проверка [исторического профиля](profiles/historical-v2.json) требует также `.venv/bin/python -m transforms.provision --model sat-3l-sm --download`.
 
 ```bash
 .venv/bin/python -m generation.verify_v2 runs/iter002-science400-v2/result
