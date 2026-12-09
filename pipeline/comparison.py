@@ -6,6 +6,7 @@ from html import escape
 from pathlib import Path
 
 from .analysis import DIVERGENCES, HIST_FIELDS, METRICS, balance, bin_edges, finite, length_strata, summarize, validate_settings
+from .frozen_profiles import MEMBER_FIELDS, frozen_profile_tables, load_profiles
 from .io import canonical, filehash, hexdigest, identifier, read, save, table, write_bytes
 
 
@@ -109,10 +110,30 @@ def render_comparison(path):
         changes += "<p>Для одного из запусков недоступен снимок шаблонов.</p>"
     elif not changes:
         changes = "<p>Сохранённые шаблоны и параметры генерации совпадают.</p>"
+    controls_html = ""
+    if "profile_summary" in result:
+        controls = []
+        for row in result["profile_summary"]:
+            nums = [format(row[k], ".6g") if row[k] is not None else "—"
+                    for k in ("mean_h", "mean_g", "delta_shift", "paired_kl", "index_kl")]
+            values = [row["control"], row["run_id"], row["profile"], row["metric"], row["scope"],
+                      str(row["n_pairs"]), *nums, row["reason"] or row["status"]]
+            controls.append("<tr>" + "".join(f"<td>{escape(v)}</td>" for v in values) + "</tr>")
+        controls_html = """<h2>Параллельные профили на замороженных статьях</h2>
+<p>Для каждого контроля и каждой метрики все измеренные варианты используют одни и те же пары.
+Основной профиль каждого родителя рассчитан повторно на этом составе.
+Статус not_measured означает, что родительский архив не содержит наблюдений этого профиля.</p>
+<p><a href="profile-summary.csv">Оценки, знаменатели и статусы</a> ·
+<a href="profile-memberships.csv">Пары и причины потерь</a> ·
+<a href="profile-alignments.json">Индексные выравнивания</a></p>
+<table><thead><tr><th>Контроль</th><th>Запуск</th><th>Профиль</th><th>Наблюдение</th><th>Срез</th>
+<th>Пар</th><th>Среднее H</th><th>Среднее G</th><th>Δ shift</th><th>Парная KL</th><th>Индексная KL</th>
+<th>Статус / причина</th></tr></thead><tbody>""" + "".join(controls) + "</tbody></table>"
     html = f"""<!doctype html><html lang="ru"><meta charset="utf-8"><title>Сравнение итераций SciDat</title>
 <style>body{{font:16px/1.5 system-ui;margin:2rem}}table{{border-collapse:collapse}}th,td{{padding:.4rem;border:1px solid #ccc}}</style>
 <h1>Сравнение итераций SciDat</h1><p>Обе итерации рассчитаны на общих исходниках с одинаковыми границами корзин в каждом срезе.</p>
 <table><thead><tr>{header}</tr></thead><tbody>{''.join(cells)}</tbody></table>
+{controls_html}
 <h2>Условия генерации</h2>{changes}
 <h2>Исключённые исходники</h2><ul>{''.join(removed)}</ul><p><a href="comparison.json">Машинный результат и условия</a> ·
 <a href="histogram.csv">Границы и частоты</a> · <a href="memberships.csv">Состав выборок</a></p></html>"""
@@ -206,9 +227,21 @@ def compare(left_result, right_result, destination, config=None, *, frozen_metho
               "method_sha256": hexdigest(canonical(method)), "summary": summary,
               "membership_rule": "intersection of both selected cohorts, rebalanced by left input length quintiles"}
     if frozen_methods:
+        profiles, ids = {}, {}
+        for side, parent, path, cohort, pairs, sig in (
+                ("left", parents[0], left, ca, pa, sa), ("right", parents[1], right, cb, pb, sb)):
+            profiles[side], info = load_profiles(path, cohort, pairs, sig)
+            parent["shift_observations"] = info
+            if info["measurements_sha256"]:
+                parent["inputs"]["measurements.json"] = info["measurements_sha256"]
+            ids[side] = parent["run_id"]
+        controls, profile_members, schedules = frozen_profile_tables(rows, profiles, ids, cfg["shuffle_epsilon"])
         result.update(operation="frozen_method_control", measurement_signature=None,
                       measurement_signatures=[sa,sb], method_hashes=[hexdigest(canonical(m)) for m in (method,right_method)],
                       official_summaries=[read(p/"tables/summary.json") for p in (left,right)],
+                      profile_summary=controls,
+                      profile_membership_rule="per control and metric: shared official pairs with observations in both"
+                                              " main profiles and every recorded control, rebalanced by source quintile",
                       analysis_rule="common grid; both alpha columns computed on the same counts")
     dest.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=dest.parent) as tmp:
@@ -219,6 +252,10 @@ def compare(left_result, right_result, destination, config=None, *, frozen_metho
         table(stage / "histogram.csv", ("run_id", *HIST_FIELDS), histograms)
         table(stage / "memberships.csv", rows[0] if rows else (
               "source_id", "status", "reason", "left_status", "left_reason", "right_status", "right_reason"), rows)
+        if frozen_methods:
+            table(stage / "profile-summary.csv", controls[0], controls)
+            table(stage / "profile-memberships.csv", MEMBER_FIELDS, profile_members)
+            save(stage / "profile-alignments.json", schedules)
         render_comparison(stage)
         stage.rename(dest)
     return {"comparison": str(dest), "parents": [a["run_id"], b["run_id"]], "n_pairs": summary[0]["n_pairs"]}

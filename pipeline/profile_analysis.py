@@ -6,6 +6,33 @@ from .analysis import balance, divergence
 from .io import save, table
 
 
+def summarize_shifts(selected, values, field, epsilon):
+    """Recalculate a shift statistic on the specified paired document identities."""
+    h, g = (np.array([values[m["source_id"], origin] for m in selected], dtype=float)
+            for origin in ("human", "generated"))
+    n = len(selected)
+    row = dict(n_pairs=n, mean_h=float(h.mean()) if n else None, mean_g=float(g.mean()) if n else None,
+               delta_shift=None, delta_shift_limit=None, paired_kl=None, index_kl=None,
+               order_p025=None, order_p975=None, reason=None)
+    schedule = None
+    if n < 2:
+        row["reason"] = "fewer_than_two_pairs"
+    elif field == "perturbation":
+        row["delta_shift"], row["reason"], row["delta_shift_limit"] = delta_shift(row["mean_h"], row["mean_g"])
+    elif field == "shuffle":
+        schedule = index_shuffle([dict(source_id=m["source_id"], lang=m["lang"], origin=o,
+                                       shuffle=values[m["source_id"], o])
+                                  for m in selected for o in ("human", "generated")], epsilon=epsilon)
+        row.update(index_kl=schedule["value"], order_p025=schedule["low"],
+                   order_p975=schedule["high"], reason=schedule["reason"])
+        if min(h.sum(), g.sum()) > 0:
+            x, y = h + epsilon, g + epsilon
+            row["paired_kl"] = divergence(x / x.sum(), y / y.sum())
+    else:
+        raise ValueError(f"Unknown shift metric {field}")
+    return row, schedule
+
+
 def profile_tables(out, memberships, pairs, config, profile_ids):
     results, ledger, schedules = [], [], {}
     for profile in profile_ids:
@@ -34,30 +61,11 @@ def profile_tables(out, memberships, pairs, config, profile_ids):
                 for index, name in enumerate(("main_on_common", profile)):
                     if profile == "main" and index == 0:
                         continue
-                    shifts = [[values[m["source_id"], origin][index] for m in selected]
-                              for origin in ("human", "generated")]
-                    h, g = (np.array(s, dtype=float) for s in shifts)
-                    n = len(h)
-                    row = dict(control=profile, profile=name, metric=field, scope=scope, n_pairs=n,
-                               mean_h=float(h.mean()) if n else None, mean_g=float(g.mean()) if n else None,
-                               delta_shift=None, paired_kl=None, index_kl=None, order_p025=None, order_p975=None,
-                               reason=None)
-                    if n < 2:
-                        row["reason"] = "fewer_than_two_pairs"
-                    elif field == "perturbation":
-                        row["delta_shift"], row["reason"], _ = delta_shift(row["mean_h"], row["mean_g"])
-                    else:
-                        idx = index_shuffle([dict(source_id=m["source_id"], lang=m["lang"], origin=o,
-                                                  shuffle=values[m["source_id"], o][index])
-                                             for m in selected for o in ("human", "generated")],
-                                            epsilon=config["shuffle_epsilon"])
-                        schedules["/".join((profile, name, scope))] = idx
-                        row.update(index_kl=idx["value"], order_p025=idx["low"],
-                                   order_p975=idx["high"], reason=idx["reason"])
-                        if min(h.sum(), g.sum()) > 0:
-                            x, y = h+config["shuffle_epsilon"], g+config["shuffle_epsilon"]
-                            row["paired_kl"] = divergence(x/x.sum(), y/y.sum())
-                    results.append(row)
+                    observation = {key: pair[index] for key, pair in values.items()}
+                    row, schedule = summarize_shifts(selected, observation, field, config["shuffle_epsilon"])
+                    if schedule is not None:
+                        schedules["/".join((profile, name, scope))] = schedule
+                    results.append(dict(control=profile, profile=name, metric=field, scope=scope, **row))
     save(out / "profile-summary.json", results)
     table(out / "profile-summary.csv", results[0], results)
     save(out / "profile-alignments.json", schedules)
