@@ -9,6 +9,21 @@ from transforms.sat import assets_for, confirmed_ends
 
 
 class FinalProtocolTests(unittest.TestCase):
+    def test_v2_checker_rejects_resealed_generation_settings(self):
+        from generation.protocol import PAIR_PATH, settings
+        from generation.records import digest, write_record
+        from generation.verify_v2 import CONFIG_SHA256, verify
+        pair, cfg = read(PAIR_PATH), settings({})
+        self.assertEqual(digest(cfg), CONFIG_SHA256)
+        with tempfile.TemporaryDirectory() as tmp:
+            result = Path(tmp)
+            for changed in ({"seed": 41}, {"concurrency": 19}, {"article_max_completion_tokens": 32767}):
+                with self.subTest(changed=changed):
+                    write_record(result / "generation/snapshot.json", dict(
+                        pair=pair, pair_sha256=digest(pair), config={**cfg, **changed}, synthetic=False))
+                    with self.assertRaisesRegex(ValueError, "generation settings"):
+                        verify(result)
+
     def test_strict_probability_boundary_and_whitespace(self):
         self.assertEqual(confirmed_ends("A. B.  ", [0,.25,0,0,.26,.4,0], .25), [5])
         self.assertEqual(confirmed_ends("A", [.25], .25), [])

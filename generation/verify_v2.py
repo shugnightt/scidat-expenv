@@ -4,10 +4,11 @@ from collections import Counter
 from pathlib import Path
 
 from pipeline.io import filehash, hexdigest, read, safe_parts
-from .protocol import PAIR_PATH, request
+from .protocol import PAIR_PATH, request, settings
 from .records import digest, read_record
 
 PAIR_SHA256 = "9c19a77f121d241f67a6360222ae0bd5a1bd7d0d44fb955cc807546c69d909af"
+CONFIG_SHA256 = "6f1a07b5a9e91fd1bacb3a939a855e8094898dadef17cd8707f310967813efad"
 
 
 def verify(result):
@@ -15,6 +16,9 @@ def verify(result):
     pair = read(PAIR_PATH)
     if pair != snapshot["pair"] or digest(pair) != snapshot["pair_sha256"] or digest(pair) != PAIR_SHA256:
         raise ValueError("Archived and installed V2 prompt pairs differ")
+    if (snapshot["synthetic"] is not False or digest(snapshot["config"]) != CONFIG_SHA256
+            or snapshot["config"] != settings({})):
+        raise ValueError("Archived or installed V2 generation settings differ from the verified service profile")
     manifest = read(result / "input/manifest.json")
     cohort = {item["source_id"]: item for item in read(result / "cohort.json")}
     inventory = {item["source_id"]: item for item in snapshot["sources"]}
@@ -55,7 +59,8 @@ def verify(result):
     ids = {doc["source_id"] for doc in manifest["documents"]}
     if set(cohort) != ids or set(inventory) != ids or len(ids) != len(manifest["documents"]):
         raise ValueError("Frozen cohort differs from inventory")
-    return {"pair_sha256": PAIR_SHA256, "snapshot_sha256": filehash(result / "generation/snapshot.json"), **counts}
+    return {"pair_sha256": PAIR_SHA256, "config_sha256": CONFIG_SHA256,
+            "snapshot_sha256": filehash(result / "generation/snapshot.json"), **counts}
 
 
 if __name__ == "__main__":
