@@ -115,7 +115,7 @@ def segment_records(folder):
     return parents, segments, links
 
 
-def parts(archive, checkout, workspace, target, settings, inputs):
+def parts(archive, checkout, workspace, target, settings, inputs, validate_cache=None):
     from measurement.engine import measure
     from pipeline.analysis import validate
     from pipeline.io import hexdigest, read, save
@@ -157,7 +157,8 @@ def parts(archive, checkout, workspace, target, settings, inputs):
             print(time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()), stage, done, total,
                   kwargs.get('operation'), flush=True)
 
-    observations = measure(samples, target, settings, progress=progress)
+    previous = None if validate_cache is None else validate_cache(parents, segments, links, samples)
+    observations = measure(samples, target, settings, progress=progress, previous=previous)
     result = []
     ensure(len(observations) == len(samples), "Segment measurement loss")
     for record in observations:
