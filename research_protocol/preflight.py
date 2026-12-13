@@ -1,0 +1,90 @@
+"""Verify every render and the resume path before production, without contacting the service."""
+from pathlib import Path
+import os
+import sys
+import tempfile
+
+from generation.protocol import PAIR_PATH, request, settings, validate_pair
+from generation.records import digest, load, read_record
+from pipeline.io import filehash, hexdigest, read, save
+from pipeline.iteration import generate, sources_from
+from research_protocol.materialize import ARMS
+from research_protocol.panel import PANEL, PARENT, ensure
+
+
+def check(root, mode):
+    panel = root / 'datasets' / PANEL
+    panel_meta = read(root / "checks" / (PANEL + ".json"))
+    ensure(panel_meta['manifest_sha256'] == filehash(panel / "manifest.json"), "Panel changed")
+    _, sources = sources_from(panel)
+    pair, cfg = load(PAIR_PATH), settings({})
+    validate_pair(pair)
+    ensure(cfg["concurrency"] == 20 and cfg["seed"] == 42 and cfg["article_max_completion_tokens"] == 32768,
+           "Model configuration")
+    info = dict(panel_sha256=panel_meta["manifest_sha256"], pair=digest(pair),
+                mode=mode, seed=cfg["seed"], concurrency=cfg["concurrency"])
+    with tempfile.TemporaryDirectory(dir=root / 'checks') as tmp:
+        out = Path(tmp) / 'trial'
+
+        def run(rows, synthetic):
+            return generate(rows, out, cfg, progress=lambda *a, **k: None, synthetic=synthetic)
+
+        if mode == 'frozen':
+            os.environ["SCIDAT_FROZEN_RESULT"] = str(root / "vault" / PARENT / "result")
+            rows = run(sources, False)
+            ensure(rows == run(sources, False) and len(rows) == 60, "Frozen replay")
+            info.update(frozen=len(rows), calls=0)
+        else:
+            ensure(cfg["reasoning_effort"] == "low" and pair["mode"] == mode, "Study mode")
+            commission = mode == 'commission'
+            if commission:
+                from generation.screening import summary_length_screening
+                for text in ("Content: foo Profile: bar", "**Content**: foo **Profile:** bar",
+                             "**Содержание:** тема **Профиль**: форма"):
+                    ensure(summary_length_screening("abc " * 18, text)["reason"] is None, "Screening")
+                for bad in ("Content: foo", "Content: foo Content: bar Profile: qux",
+                            "Profile: bar Content: foo", "Content: " + "abc " * 15 + " Profile: bar"):
+                    ensure(summary_length_screening("abc " * 18, bad)["reason"] is not None, "Bad pass")
+            for source in sources:
+                summary = "TEST_MATERIAL_FROM_STAGE_1" if commission else None
+                if commission:
+                    first = request(cfg, pair["summary"], "summary", source)
+                    ensure(first["messages"][-1]["content"].endswith(source["text"])
+                           and "max_completion_tokens" not in first, "First stage")
+                last = request(cfg, pair["article"], "article", source, summary)
+                form = pair["article"][source["lang"]]
+                user = last["messages"][-1]["content"]
+                ensure(last["messages"][0]["content"] == form["system"]
+                       and str(len(source["text"].split())) in user
+                       and (source["text"] in user) == (not commission)
+                       and (not commission or user.startswith(summary))
+                       and last["max_completion_tokens"] == 32768 and last["seed"] == 42
+                       and last['reasoning_effort'] == 'low', "Article input")
+            sample = [s for lang in ('ru', 'en') for s in [d for d in sources if d["lang"] == lang][:2]]
+            rows = run(sample, True)
+            ensure(rows == run(sample, True) and all(r['status'] == 'ok' for r in rows), "Replay")
+            for source, row in zip(sample, rows):
+                path = out / "documents" / hexdigest(source["source_id"].encode())
+                ensure((path / "summary").exists() == commission, "Wrong stage inventory")
+                article = read_record(path / "article/request.json")
+                expected = request(cfg, pair["article"], "article", source,
+                                   row["summary"] if commission else None)
+                ensure(article["payload"] == expected, "Request drift")
+            attempts = list(out.glob("documents/*/*/attempt-*.json"))
+            ensure(len(attempts) == 4 * (2 if commission else 1), "Attempt count")
+            attempts[0].write_text('{"sha256":"bad","record":{}}', encoding="utf-8")
+            try:
+                run(sample, True)
+            except ValueError as exc:
+                if "checksum" not in str(exc):
+                    raise
+            else:
+                raise ValueError("Corruption accepted")
+            info.update(checked_inputs=len(sources), synthetic_attempts=len(attempts),
+                        corrupt_rejected=True, replay=True)
+    save(root / "checks" / (ARMS[mode] + "-preflight.json"), info)
+    print("verified", info, flush=True)
+
+
+if __name__ == "__main__":
+    check(Path(sys.argv[1]), sys.argv[2])
