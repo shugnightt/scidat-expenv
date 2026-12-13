@@ -11,7 +11,10 @@ from .replication import FRESH, CONTROL
 
 ROOT = Path(__file__).resolve().parents[1]
 MODULE = ROOT / 'research_protocol'
+NIGHT = {'night-a': {}, 'night-t70': {'temperature': 0.70}, 'night-p85': {'top_p': 0.85},
+         'night-t115': {'temperature': 1.15}, 'night-b': {}, 'night-p85-large': {'top_p': 0.85}}
 ARMS = {
+    **{k: 'night14-' + k[6:] + ('-260-v1' if k.endswith('large') else '-60-v1') for k in NIGHT},
     'evidence': 'iter039-evidence60-v1',
     'replication': FRESH,
     'replication-control': CONTROL,
@@ -219,6 +222,40 @@ def evidence(checkout):
          'synthetic=args.synthetic, previous=verified_previous(result, parent, args.synthetic))')
 
 
+def night(checkout, mode):
+    """Same first-stage replies, same writer, one optional extra field in the writer request."""
+    plain(checkout, 'plain-low')
+    gen = checkout / "generation"
+    pair, defaults = checkout / 'prompts/pair.json', gen / 'defaults.json'
+    save(defaults, dict(read(defaults), article_sampling=NIGHT[mode]))
+    save(pair, dict(read(pair), id='scidat-'+ARMS[mode],
+                    hypothesis='Does the requested sampler change the gaps beyond repeat variation?',
+                    delta='Frozen brief and plain writer. Extra writer request fields: '+repr(NIGHT[mode])))
+    part = '        body["max_completion_tokens"] = config["article_max_completion_tokens"]'
+    edit(gen / 'protocol.py', part,
+         '        if config["article_sampling"] != '+repr(NIGHT[mode])+':\n'
+         '            raise ValueError("Wrong writer sampling request")\n'
+         '        body.update(config["article_sampling"])\n'+part)
+    inherited = gen/'study_inherit.py'
+    if mode.endswith('large'):
+        shutil.copyfile(MODULE/'inherit.py', inherited)
+        edit(inherited, 'STRICT = "iter034-commission60-v1"', 'STRICT = "'+FRESH+'"')
+        edit(inherited, "if k != 'article_reasoning_effort'", "if k != 'article_sampling'")
+        edit(inherited, "if author and base_generation['article_max_completion_tokens'] == 65536:",
+             "if author and 'article_reasoning_effort' not in base_generation:")
+        edit(gen/'study_sources.py', '"iter002-continuation60-v1"', '"'+CONTROL+'"')
+        edit(gen/'study_sources.py', '"iter034b-commission60-v1"', '"'+FRESH+'"')
+        edit(gen/'study_sources.py', 'if r["origin"] == "human"]',
+             'if r["origin"] == "human" and r["source_id"] in expected]')
+    else:
+        edit(inherited, "if k != 'article_reasoning_effort'",
+             "if k not in ('article_reasoning_effort', 'article_sampling')")
+    code = checkout/'pipeline/iteration.py'
+    edit(code, '                        with span("pipeline.measure"):',
+         '                        from research_protocol.night_gate import slot\n'
+         '                        with (nullcontext() if args.synthetic else slot(workspace)), span("pipeline.measure"):')
+
+
 def materialize(root, mode, indexed):
     dst = root / 'code' / ARMS[mode]
     if dst.exists() or dst.resolve().is_relative_to(ROOT):
@@ -232,6 +269,8 @@ def materialize(root, mode, indexed):
         raise ValueError("Checkout drift")
     if mode in ("frozen", "replication-control"):
         offline(dst)
+    elif mode in NIGHT:
+        night(dst, mode)
     elif mode == 'evidence':
         evidence(dst)
     elif mode == 'replication':
@@ -253,9 +292,9 @@ def materialize(root, mode, indexed):
                    cwd=dst, check=True)
     name = "study_frozen.py" if mode in ("frozen", "replication-control") else "study_render.py"
     subprocess.run(["git", "add", "--", "generation/" + name], cwd=dst, check=True)
-    if mode in ('continuation', 'author-max', 'wide-max', 'wide-low', 'plain-max', 'plain-low'):
+    if mode in NIGHT or mode in ('continuation', 'author-max', 'wide-max', 'wide-low', 'plain-max', 'plain-low'):
         subprocess.run(["git", "add", "--", "generation/study_inherit.py"], cwd=dst, check=True)
-    if mode.startswith("plain-") or mode == 'evidence':
+    if mode in NIGHT or mode.startswith("plain-") or mode == 'evidence':
         subprocess.run(["git", "add", "--", "generation/study_sources.py"], cwd=dst, check=True)
     subprocess.run(["git", "-c", "user.name=SciDat laboratory", "-c", "user.email=scidat@localhost",
                     "commit", "-qm", "Materialize " + ARMS[mode] + " from " + ref], cwd=dst, check=True)

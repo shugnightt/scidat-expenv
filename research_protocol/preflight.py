@@ -8,20 +8,20 @@ from generation.protocol import PAIR_PATH, request, settings, validate_pair
 from generation.records import digest, load, read_record
 from pipeline.io import filehash, hexdigest, read, save
 from pipeline.iteration import generate, sources_from
-from research_protocol.materialize import ARMS
+from research_protocol.materialize import ARMS, NIGHT
 from research_protocol.panel import PANEL, PARENT, ensure
-from research_protocol.replication import STUDY, PILOT
+from research_protocol.replication import STUDY, PILOT, FRESH
 
 
 def check(root, mode):
-    dataset = STUDY if mode in ('replication','replication-control') else PANEL
+    dataset = STUDY if mode in ('replication','replication-control','night-p85-large') else PANEL
     panel = root / 'datasets' / dataset
     panel_meta = read(root / "checks" / (dataset + ".json"))
     ensure(panel_meta['manifest_sha256'] == filehash(panel / "manifest.json"), "Panel changed")
     _, sources = sources_from(panel)
     pair, cfg = load(PAIR_PATH), settings({})
     validate_pair(pair)
-    wide = mode.startswith(('wide-', 'plain-')) or mode in ('replication','evidence')
+    wide = mode in NIGHT or mode.startswith(('wide-', 'plain-')) or mode in ('replication','evidence')
     budget = 65536 if wide else 32768
     deadline = 7200 if wide else 3600
     ensure(cfg["concurrency"] == 20 and cfg["seed"] == 42 and cfg["article_max_completion_tokens"] == budget
@@ -42,6 +42,15 @@ def check(root, mode):
             info.update(frozen=len(rows), calls=0)
         else:
             commission = not mode.endswith('rewrite')
+            if mode in NIGHT:
+                old = root/'lab/runs'/(FRESH if dataset == STUDY else PILOT)/'result'
+                pilot = read_record(old/'generation/snapshot.json')
+                ensure(len(sources)==(260 if dataset == STUDY else 60)
+                       and filehash(old/'input/manifest.json') == info['panel_sha256']
+                       and cfg == dict(pilot['config'], article_sampling=NIGHT[mode])
+                       and all(pair[k]==pilot['pair'][k] for k in ('summary','article','delivery','mode')),
+                       'Wrong base writer, sources or settings')
+                info.update(pilot_snapshot=digest(pilot), fields=NIGHT[mode])
             if mode=="evidence":
                 old = root/'lab/runs'/PILOT/'result'
                 pilot = read_record(old/'generation/snapshot.json')
@@ -80,9 +89,13 @@ def check(root, mode):
                            and first["reasoning_effort"] == "low"
                            and "max_completion_tokens" not in first, "First stage")
                 last = request(cfg, pair["article"], "article", source, summary)
+                if mode in NIGHT:
+                    keys = {'temperature','top_p'}
+                    ensure(not keys.intersection(first) and
+                           {k:last[k] for k in keys.intersection(last)} == NIGHT[mode], 'Sampler leaked')
                 form = pair["article"][source["lang"]]
                 user = last["messages"][-1]["content"]
-                if mode.startswith("plain-") or mode in ('replication','evidence'):
+                if mode in NIGHT or mode.startswith("plain-") or mode in ('replication','evidence'):
                     note = read(Path(__file__).with_name("delivery.json"))[source['lang']]
                     ensure(user.endswith(note if commission else note + "\n\n---\n" + source['text']),
                            "Missing delivery instruction")
