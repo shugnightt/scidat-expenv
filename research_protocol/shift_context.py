@@ -26,7 +26,10 @@ def prepare(root):
     planned = {r["source_id"]: r for r in roster}
     ensure(len(planned) == len(roster) == 258, "Unbalanced study roster")
     check = root / "checks/study260-replication-v1.json"
-    roles = read(check)["roles"]
+    registry = read(check)["roles"]
+    ensure(Counter(r["arm"] for r in registry.values()) == {"replication": 260, "development": 60},
+           "Unknown registration")
+    roles = {i: r for i, r in registry.items() if r["arm"] == "replication"}
     all_rows = {}
     refs = {}
     for j, name in enumerate(IDS):
