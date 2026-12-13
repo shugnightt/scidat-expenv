@@ -139,12 +139,20 @@ def arm_sources(root, name, plan, frozen, check_archives=False):
     balance(proposed)
     eligible = {x["source_id"] for x in proposed if x["status"] == "ok"}
     lineage = None
-    if check_archives:
+    # A transport success can still fail measurement (e.g. too few tokens).
+    # The development archives are already final before any new fit.
+    # Use their actual post-measurement inclusion and balance on every call.
+    if pilot or check_archives:
         with open_parent(root / "lab/exports" / (name+".zip")) as parent:
             ensure(parent.run_id == name and not parent.conditions["synthetic"] and
                    all(parent.files[p]["sha256"] == sha for p,sha in hashes.items()), "Archive input drift")
             final = documents(parent)
             approved = {(d["source_id"],int(d["origin"]=="generated")):d["article_sha256"] for d in final}
+            ensure(len(approved) == len(final) and final, "Missing or duplicated measurements")
+            if pilot:
+                eligible = {i for i, label in approved if label == 0}
+                ensure(eligible.issubset(rows), "Archive selected a failed response")
+                hashes["tables/memberships.csv"] = parent.files["tables/memberships.csv"]["sha256"]
             ensure(approved == {(i,r["label"]):r["sha"] for i in eligible for r in rows[i]},
                    "Archive eligibility differs. Discard provisional weights and re-register.")
             lineage = parent.lineage
