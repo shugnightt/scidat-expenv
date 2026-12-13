@@ -1,0 +1,4 @@
+{
+    "ru": "Формат передачи — обычный текст без оформления. Выведите саму работу одной строкой. Начните непосредственно с её содержания. Обращения к заказчику и сообщения о выполнении опустите. Допустимые в этом тексте заголовки и перечисления передавайте обычными словами, без Markdown, знаков решётки для заголовков, выделений звёздочками, линеек, табличной разметки и ограждений для кода. Сохраните естественный для задачи вид документа и необходимые содержательные обозначения.",
+    "en": "Delivery format is plain text. Return the work itself on a single line, starting directly with its content. Omit messages to the requester and comments about completing the task. Where appropriate, render headings or enumerations in ordinary text. Use no Markdown, heading hashes, emphasis asterisks, horizontal rules, table markup or code fences. Keep the form natural to the task and retain meaningful notation."
+}

@@ -144,7 +144,8 @@ def parts(archive, checkout, workspace, target, settings, inputs):
                and link['sha256'] == hexdigest(text["text"].encode())
                and text["lang"] == parent["lang"] and text["label"] == parent["label"], "Segment identity")
         samples.append(dict(source_id=key, origin=parent["origin"], text=text["text"], lang=text["lang"]))
-        identity[key] = (parent["source_id"], link['ordinal'], parent["origin"], link["sha256"])
+        identity[key] = (parent["source_id"], link['ordinal'], parent["origin"], link["sha256"],
+                         len(text["text"]))
     ensure(len(samples) == receipt["segments"], "Unaccounted segments")
     print("segment input", len(samples), Counter((s['lang'], s['origin']) for s in samples), flush=True)
     last = -1e20
@@ -160,9 +161,10 @@ def parts(archive, checkout, workspace, target, settings, inputs):
     result = []
     ensure(len(observations) == len(samples), "Segment measurement loss")
     for record in observations:
-        pid, order, origin, sha = identity[record["source_id"]]
+        pid, order, origin, sha, length = identity[record["source_id"]]
         ensure(record["text_sha256"] == sha and record["origin"] == origin, "Segment provenance")
-        validate(record, dict(lang=inputs[pid]['lang'], source_sha256=sha, article_sha256=sha))
+        validate(record, dict(lang=inputs[pid]['lang'], source_sha256=sha, article_sha256=sha,
+                              source_chars=length, generated_chars=length))
         result.append(pack(record, pid, inputs[pid]['quintile'], order))
     save(target / 'measurements.json', observations)
     report(result, target, receipt)

@@ -17,6 +17,9 @@ ARMS = {
     'wide-max': 'iter036a-commission-max65k60-v1',
     'wide-low': 'iter036b-commission-low65k60-v1',
     'wide-rewrite': 'iter035a-rewrite65k60-v1',
+    'plain-max': 'iter037a-plain-max60-v1',
+    'plain-low': 'iter037b-plain-low60-v1',
+    'plain-rewrite': 'iter035b-plain-rewrite60-v1',
     'rewrite': 'iter035-rewrite60-v1',
     'frozen': 'iter002-continuation60-v1',
 }
@@ -158,6 +161,36 @@ def wide(checkout, mode):
                         with guard, span("pipeline.generation"):''')
 
 
+def plain(checkout, mode):
+    """Keep the original request intact and state a plain-text delivery requirement."""
+    wide(checkout, mode.replace('plain-', 'wide-'))
+    path = checkout / "prompts/pair.json"
+    pair, suffix = read(path), read(MODULE / 'delivery.json')
+    for language in ('ru', 'en'):
+        form = pair["article"][language]
+        if mode == 'plain-rewrite':
+            form["text"] = form["text"].replace("\n\n---\n{text}", "\n\n" + suffix[language] + "\n\n---\n{text}")
+        else:
+            form["text"] += "\n\n" + suffix[language]
+    pair.update(id='scidat-' + ARMS[mode], delivery=suffix,
+                delta=pair['delta'] + ' Add a plain-text output contract in both languages.')
+    save(path, pair)
+    gen = checkout / 'generation'
+    if mode != 'plain-rewrite':
+        edit(gen / 'study_inherit.py',
+             "              and current['pair']['article'] == snap['pair']['article']",
+             """              and current['pair']['article'] == {
+                  lang:dict(form, text=form['text'] + '\\n\\n' + current['pair']['delivery'][lang])
+                  for lang, form in snap['pair']['article'].items()}""")
+    shutil.copyfile(MODULE / 'source_cache.py', gen / 'study_sources.py')
+    code = checkout / 'pipeline/iteration.py'
+    edit(code, 'from generation.runner import generate',
+         'from generation.runner import generate\nfrom generation.study_sources import verified_previous')
+    old = 'parent' if mode == 'plain-rewrite' else 'resolve_previous(result, parent, args.synthetic)'
+    edit(code, 'synthetic=args.synthetic, previous=' + old + ')',
+         'synthetic=args.synthetic, previous=verified_previous(result, parent, args.synthetic))')
+
+
 def materialize(root, mode, indexed):
     dst = root / 'code' / ARMS[mode]
     if dst.exists() or dst.resolve().is_relative_to(ROOT):
@@ -171,6 +204,8 @@ def materialize(root, mode, indexed):
         raise ValueError("Checkout drift")
     if mode == "frozen":
         offline(dst)
+    elif mode.startswith("plain-"):
+        plain(dst, mode)
     elif mode.startswith("wide-"):
         wide(dst, mode)
     elif mode == 'author-max':
@@ -186,8 +221,10 @@ def materialize(root, mode, indexed):
                    cwd=dst, check=True)
     name = "study_frozen.py" if mode == "frozen" else "study_render.py"
     subprocess.run(["git", "add", "--", "generation/" + name], cwd=dst, check=True)
-    if mode in ('continuation', 'author-max', 'wide-max', 'wide-low'):
+    if mode in ('continuation', 'author-max', 'wide-max', 'wide-low', 'plain-max', 'plain-low'):
         subprocess.run(["git", "add", "--", "generation/study_inherit.py"], cwd=dst, check=True)
+    if mode.startswith("plain-"):
+        subprocess.run(["git", "add", "--", "generation/study_sources.py"], cwd=dst, check=True)
     subprocess.run(["git", "-c", "user.name=SciDat laboratory", "-c", "user.email=scidat@localhost",
                     "commit", "-qm", "Materialize " + ARMS[mode] + " from " + ref], cwd=dst, check=True)
     # This checkout is private, even its remote points only to a local repository.
