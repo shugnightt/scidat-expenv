@@ -13,6 +13,7 @@ MODULE = ROOT / 'research_protocol'
 ARMS = {
     'commission': 'iter034-commission60-v1',
     'continuation': 'iter034b-commission60-v1',
+    'author-max': 'iter036-commission-max60-v1',
     'rewrite': 'iter035-rewrite60-v1',
     'frozen': 'iter002-continuation60-v1',
 }
@@ -109,6 +110,22 @@ def continue_commission(checkout):
          'synthetic=args.synthetic, previous=resolve_previous(result, parent, args.synthetic))')
 
 
+def author_max(checkout):
+    """Experimental contrast: send the same intermediate material at higher effort."""
+    continue_commission(checkout)
+    gen = checkout / "generation"
+    pair, defaults = checkout / "prompts/pair.json", gen / 'defaults.json'
+    save(pair, dict(read(pair), id="scidat-commission-v36",
+                    hypothesis="Test the effect of max reasoning on the writer at fixed input and cap.",
+                    delta="Reuse only original intermediate requests and responses. Change writer effort."))
+    save(defaults, dict(read(defaults), article_reasoning_effort='max'))
+    edit(gen / 'protocol.py', '        body["max_completion_tokens"] = config["article_max_completion_tokens"]',
+         '''        if config["article_reasoning_effort"] != "max":
+            raise ValueError("This arm uses max for the author")
+        body["reasoning_effort"] = config["article_reasoning_effort"]
+        body["max_completion_tokens"] = config["article_max_completion_tokens"]''')
+
+
 def materialize(root, mode, indexed):
     dst = root / 'code' / ARMS[mode]
     if dst.exists() or dst.resolve().is_relative_to(ROOT):
@@ -122,6 +139,8 @@ def materialize(root, mode, indexed):
         raise ValueError("Checkout drift")
     if mode == "frozen":
         offline(dst)
+    elif mode == 'author-max':
+        author_max(dst)
     elif mode == 'continuation':
         continue_commission(dst)
     else:
@@ -133,7 +152,7 @@ def materialize(root, mode, indexed):
                    cwd=dst, check=True)
     name = "study_frozen.py" if mode == "frozen" else "study_render.py"
     subprocess.run(["git", "add", "--", "generation/" + name], cwd=dst, check=True)
-    if mode == 'continuation':
+    if mode in ('continuation', 'author-max'):
         subprocess.run(["git", "add", "--", "generation/study_inherit.py"], cwd=dst, check=True)
     subprocess.run(["git", "-c", "user.name=SciDat laboratory", "-c", "user.email=scidat@localhost",
                     "commit", "-qm", "Materialize " + ARMS[mode] + " from " + ref], cwd=dst, check=True)

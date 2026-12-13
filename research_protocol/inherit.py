@@ -32,7 +32,12 @@ def inherit_index(out):
     with open_parent(archive) as parent:
         check(parent.run_id == STRICT, "Wrong parent")
         conditions = read(out.parent / "conditions.json")
-        check(conditions["settings"] == parent.conditions["settings"]
+        cfg = conditions['settings']
+        author = cfg['generation'].get("article_reasoning_effort")
+        if author is not None:
+            check(author == 'max', "Invalid author effort")
+        base_generation = {k: v for k, v in cfg["generation"].items() if k != 'article_reasoning_effort'}
+        check(dict(cfg, generation=base_generation) == parent.conditions["settings"]
               and conditions["dataset_manifest_sha256"] == parent.conditions["dataset_manifest_sha256"]
               and not parent.conditions["synthetic"], "Parent config")
         current = read_record(out / "snapshot.json")
@@ -41,19 +46,20 @@ def inherit_index(out):
         snap = read_record(local / name)
         check(current['pair']['summary'] == snap['pair']['summary']
               and current['pair']['article'] == snap['pair']['article']
-              and current['config'] == snap['config'] and current['sources'] == snap['sources'],
+              and current['config'] == cfg['generation'] and base_generation == snap['config']
+              and current['sources'] == snap['sources'],
               "Prior templates, config or sources changed")
         for key, entry in parent.files.items():
             if key.startswith(('measurement-checkpoints/', 'transformations/', 'sentence-boundaries/')):
                 check(filehash(original_root / key) == entry["sha256"], "Damaged measurement provenance")
-            if key.startswith("generation/documents/"):
+            if key.startswith("generation/documents/") and (not author or "/summary/" in key):
                 identical_write(local / key, parent.bytes(key))
         for source in snap["sources"]:
             sid = source["source_id"]
             folder = local / 'generation/documents' / hexdigest(sid.encode())
             for stage in ("summary", "article"):
                 stage_dir = folder / stage
-                if stage == "article" and not stage_dir.exists():
+                if stage == "article" and (author or not stage_dir.exists()):
                     continue
                 request = read_record(stage_dir / 'request.json')
                 key = digest(dict(snapshot_sha256=digest(snap), source_id=sid, stage=stage,
@@ -85,6 +91,8 @@ def reuse(job, out):
     ref = index.get((job.sid, job.name))
     if ref is None:
         check(job.name == "article" and (job.sid, "summary") in index, "Missing first stage")
+        if read_record(out / "snapshot.json")["config"].get("article_reasoning_effort"):
+            check(job.payload['reasoning_effort'] == 'max', "Changed author mode")
         return
     check(job.previous == 0 and job.complete is None and job.payload == ref[0],
           "Prohibited regeneration or different inherited request")

@@ -35,7 +35,7 @@ def check(root, mode):
             ensure(rows == run(sources, False) and len(rows) == 60, "Frozen replay")
             info.update(frozen=len(rows), calls=0)
         else:
-            commission = mode in ('commission', 'continuation')
+            commission = mode in ('commission', 'continuation', 'author-max')
             ensure(cfg["reasoning_effort"] == "low"
                    and pair["mode"] == ('commission' if commission else 'rewrite'), "Study mode")
             if commission:
@@ -46,7 +46,7 @@ def check(root, mode):
                 for odd in ("Content: foo", "Content: foo Content: bar Profile: qux",
                             "Profile: bar Content: foo", "Задача: тема. Профиль: обзор."):
                     outcome = summary_length_screening("abc " * 30, odd)
-                    ensure((outcome["reason"] is None) == (mode == 'continuation'), "Label gate")
+                    ensure((outcome["reason"] is None) == (mode in ('continuation', 'author-max')), "Label gate")
                 for bad in ("", "content " * 22, "Content: " + "abc " * 15 + " Profile: bar"):
                     ensure(summary_length_screening("abc " * 18, bad)["reason"] is not None, "Bad pass")
             for source in sources:
@@ -54,6 +54,7 @@ def check(root, mode):
                 if commission:
                     first = request(cfg, pair["summary"], "summary", source)
                     ensure(first["messages"][-1]["content"].endswith(source["text"])
+                           and first["reasoning_effort"] == "low"
                            and "max_completion_tokens" not in first, "First stage")
                 last = request(cfg, pair["article"], "article", source, summary)
                 form = pair["article"][source["lang"]]
@@ -63,7 +64,7 @@ def check(root, mode):
                        and (source["text"] in user) == (not commission)
                        and (not commission or user.startswith(summary))
                        and last["max_completion_tokens"] == 32768 and last["seed"] == 42
-                       and last['reasoning_effort'] == 'low', "Article input")
+                       and last['reasoning_effort'] == ('max' if mode == 'author-max' else 'low'), "Article input")
             sample = [s for lang in ('ru', 'en') for s in [d for d in sources if d["lang"] == lang][:2]]
             rows = run(sample, True)
             ensure(rows == run(sample, True) and all(r['status'] == 'ok' for r in rows), "Replay")
