@@ -10,16 +10,18 @@ from pipeline.io import filehash, hexdigest, read, save
 from pipeline.iteration import generate, sources_from
 from research_protocol.materialize import ARMS
 from research_protocol.panel import PANEL, PARENT, ensure
+from research_protocol.replication import STUDY, PILOT
 
 
 def check(root, mode):
-    panel = root / 'datasets' / PANEL
-    panel_meta = read(root / "checks" / (PANEL + ".json"))
+    dataset = STUDY if mode in ('replication','replication-control') else PANEL
+    panel = root / 'datasets' / dataset
+    panel_meta = read(root / "checks" / (dataset + ".json"))
     ensure(panel_meta['manifest_sha256'] == filehash(panel / "manifest.json"), "Panel changed")
     _, sources = sources_from(panel)
     pair, cfg = load(PAIR_PATH), settings({})
     validate_pair(pair)
-    wide = mode.startswith(('wide-', 'plain-'))
+    wide = mode.startswith(('wide-', 'plain-')) or mode=='replication'
     budget = 65536 if wide else 32768
     deadline = 7200 if wide else 3600
     ensure(cfg["concurrency"] == 20 and cfg["seed"] == 42 and cfg["article_max_completion_tokens"] == budget
@@ -33,13 +35,21 @@ def check(root, mode):
         def run(rows, synthetic):
             return generate(rows, out, cfg, progress=lambda *a, **k: None, synthetic=synthetic)
 
-        if mode == 'frozen':
+        if mode in ('frozen','replication-control'):
             os.environ["SCIDAT_FROZEN_RESULT"] = str(root / "vault" / PARENT / "result")
             rows = run(sources, False)
-            ensure(rows == run(sources, False) and len(rows) == 60, "Frozen replay")
+            ensure(rows == run(sources, False) and len(rows) == (260 if dataset==STUDY else 60), "Frozen replay")
             info.update(frozen=len(rows), calls=0)
         else:
             commission = not mode.endswith('rewrite')
+            if mode=='replication':
+                pilot = read_record(root/'lab/runs'/PILOT/'result/generation/snapshot.json')
+                ensure(len(sources)==260 and cfg==pilot['config'] and
+                       all(pair[k]==pilot['pair'][k] for k in ('summary','article','delivery','mode')),
+                       "Changed pilot configuration or prompts")
+                ensure(not {s["source_id"] for s in sources}&{d["source_id"] for d in pilot["sources"]},
+                       "Pilot overlap")
+                info.update(pilot_snapshot=digest(pilot),fresh=260)
             ensure(cfg["reasoning_effort"] == "low"
                    and pair["mode"] == ('commission' if commission else 'rewrite'), "Study mode")
             if commission:
@@ -63,7 +73,7 @@ def check(root, mode):
                 last = request(cfg, pair["article"], "article", source, summary)
                 form = pair["article"][source["lang"]]
                 user = last["messages"][-1]["content"]
-                if mode.startswith("plain-"):
+                if mode.startswith("plain-") or mode=='replication':
                     note = read(Path(__file__).with_name("delivery.json"))[source['lang']]
                     ensure(user.endswith(note if commission else note + "\n\n---\n" + source['text']),
                            "Missing delivery instruction")

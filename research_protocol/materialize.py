@@ -7,10 +7,13 @@ import subprocess
 import sys
 
 from pipeline.io import filehash, read, save
+from .replication import FRESH, CONTROL
 
 ROOT = Path(__file__).resolve().parents[1]
 MODULE = ROOT / 'research_protocol'
 ARMS = {
+    'replication': FRESH,
+    'replication-control': CONTROL,
     'commission': 'iter034-commission60-v1',
     'continuation': 'iter034b-commission60-v1',
     'author-max': 'iter036-commission-max60-v1',
@@ -88,11 +91,10 @@ def fast_dictionary(checkout):
          '        reader = IndexedRuWordNet(path)')
 
 
-def continue_commission(checkout):
+def continue_commission(checkout, inherit=True):
     """Keep all prior real replies and admit compact inputs with non-standard labels."""
     live(checkout, 'commission')
     gen = checkout / "generation"
-    shutil.copyfile(MODULE / 'inherit.py', gen / 'study_inherit.py')
     pair = checkout / "prompts/pair.json"
     save(pair, dict(read(pair), id='scidat-commission-v34b',
                     delta='Same wire messages. When label parsing fails, the whole request '
@@ -105,6 +107,9 @@ def continue_commission(checkout):
                           content_upper_bound=upper, original_failure=SUMMARY_BLOCKS_INVALID)
     return result
 ''')
+    if not inherit:
+        return
+    shutil.copyfile(MODULE / 'inherit.py', gen / 'study_inherit.py')
     edit(gen / 'runner.py', '            job.prepare()', '''            job.prepare()
             if not self.synthetic:
                 from .study_inherit import reuse
@@ -116,9 +121,9 @@ def continue_commission(checkout):
          'synthetic=args.synthetic, previous=resolve_previous(result, parent, args.synthetic))')
 
 
-def author_max(checkout):
+def author_max(checkout, inherit=True):
     """Experimental contrast: send the same intermediate material at higher effort."""
-    continue_commission(checkout)
+    continue_commission(checkout, inherit)
     gen = checkout / "generation"
     pair, defaults = checkout / "prompts/pair.json", gen / 'defaults.json'
     save(pair, dict(read(pair), id="scidat-commission-v36",
@@ -132,13 +137,13 @@ def author_max(checkout):
         body["max_completion_tokens"] = config["article_max_completion_tokens"]''')
 
 
-def wide(checkout, mode):
+def wide(checkout, mode, inherit=True):
     """Matched request budgets, including a direct control. One generator per account."""
     gen = checkout / "generation"
     if mode == 'wide-rewrite':
         live(checkout, 'rewrite')
     else:
-        author_max(checkout)
+        author_max(checkout, inherit)
         edit(gen / 'protocol.py', '''        if config["article_reasoning_effort"] != "max":''',
              '''        if config["article_reasoning_effort"] not in ("low", "max"):''')
         edit(gen / 'protocol.py', 'This arm uses max for the author', 'Unknown author effort')
@@ -161,9 +166,9 @@ def wide(checkout, mode):
                         with guard, span("pipeline.generation"):''')
 
 
-def plain(checkout, mode):
+def plain(checkout, mode, inherit=True):
     """Keep the original request intact and state a plain-text delivery requirement."""
-    wide(checkout, mode.replace('plain-', 'wide-'))
+    wide(checkout, mode.replace('plain-', 'wide-'), inherit)
     path = checkout / "prompts/pair.json"
     pair, suffix = read(path), read(MODULE / 'delivery.json')
     for language in ('ru', 'en'):
@@ -175,6 +180,11 @@ def plain(checkout, mode):
     pair.update(id='scidat-' + ARMS[mode], delivery=suffix,
                 delta=pair['delta'] + ' Add a plain-text output contract in both languages.')
     save(path, pair)
+    if not inherit:
+        save(path,dict(pair,id='scidat-'+FRESH,
+                  hypothesis='Independent replication of the two-stage plain assignment on new sources.',
+                  delta='Both stages use fresh requests. Identical low settings and messages to the pilot.'))
+        return
     gen = checkout / 'generation'
     if mode != 'plain-rewrite':
         edit(gen / 'study_inherit.py',
@@ -202,8 +212,10 @@ def materialize(root, mode, indexed):
     subprocess.run(["git", "clone", "-q", "--no-local", "--single-branch", str(ROOT), str(dst)], check=True)
     if subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=dst, text=True).strip() != ref:
         raise ValueError("Checkout drift")
-    if mode == "frozen":
+    if mode in ("frozen", "replication-control"):
         offline(dst)
+    elif mode == 'replication':
+        plain(dst, 'plain-low', inherit=False)
     elif mode.startswith("plain-"):
         plain(dst, mode)
     elif mode.startswith("wide-"):
@@ -219,7 +231,7 @@ def materialize(root, mode, indexed):
     # Only tracked code and a single source module are allowed in the local implementation commit.
     subprocess.run(["git", "add", "-u", "--", "generation", "transforms", "prompts", "pipeline"],
                    cwd=dst, check=True)
-    name = "study_frozen.py" if mode == "frozen" else "study_render.py"
+    name = "study_frozen.py" if mode in ("frozen", "replication-control") else "study_render.py"
     subprocess.run(["git", "add", "--", "generation/" + name], cwd=dst, check=True)
     if mode in ('continuation', 'author-max', 'wide-max', 'wide-low', 'plain-max', 'plain-low'):
         subprocess.run(["git", "add", "--", "generation/study_inherit.py"], cwd=dst, check=True)
@@ -229,7 +241,7 @@ def materialize(root, mode, indexed):
                     "commit", "-qm", "Materialize " + ARMS[mode] + " from " + ref], cwd=dst, check=True)
     # This checkout is private, even its remote points only to a local repository.
     (dst / ".runtime").symlink_to((root / "release-validation/.runtime").resolve(strict=True))
-    if mode != "frozen":
+    if mode not in ("frozen", "replication-control"):
         (dst / ".env").symlink_to((root / "release-validation/.env").resolve(strict=True))
     info = dict(arm=mode, source=ref, run_id=ARMS[mode], indexed=indexed,
                 git_head=subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=dst, text=True).strip(),
