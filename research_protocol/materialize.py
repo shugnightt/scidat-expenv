@@ -12,6 +12,7 @@ ROOT = Path(__file__).resolve().parents[1]
 MODULE = ROOT / 'research_protocol'
 ARMS = {
     'commission': 'iter034-commission60-v1',
+    'continuation': 'iter034b-commission60-v1',
     'rewrite': 'iter035-rewrite60-v1',
     'frozen': 'iter002-continuation60-v1',
 }
@@ -80,6 +81,34 @@ def fast_dictionary(checkout):
          '        reader = IndexedRuWordNet(path)')
 
 
+def continue_commission(checkout):
+    """Keep all prior real replies and admit compact inputs with non-standard labels."""
+    live(checkout, 'commission')
+    gen = checkout / "generation"
+    shutil.copyfile(MODULE / 'inherit.py', gen / 'study_inherit.py')
+    pair = checkout / "prompts/pair.json"
+    save(pair, dict(read(pair), id='scidat-commission-v34b',
+                    delta='Same wire messages. When label parsing fails, the whole request '
+                          'is a conservative upper bound for the content limit.'))
+    edit(gen / 'screening.py', '    return result\n', '''    if result["reason"] == SUMMARY_BLOCKS_INVALID:
+        # A compact, nonempty request cannot exceed the content ceiling, whatever its labels.
+        upper = len(" ".join(summary.split()))
+        if upper and 2 * upper <= source_chars:
+            result.update(reason=None, admission="entire_request_within_cap",
+                          content_upper_bound=upper, original_failure=SUMMARY_BLOCKS_INVALID)
+    return result
+''')
+    edit(gen / 'runner.py', '            job.prepare()', '''            job.prepare()
+            if not self.synthetic:
+                from .study_inherit import reuse
+                reuse(job, self.out)''')
+    iteration = checkout / 'pipeline/iteration.py'
+    edit(iteration, 'from generation.runner import generate',
+         'from generation.runner import generate\nfrom generation.study_inherit import resolve_previous')
+    edit(iteration, 'synthetic=args.synthetic, previous=parent)',
+         'synthetic=args.synthetic, previous=resolve_previous(result, parent, args.synthetic))')
+
+
 def materialize(root, mode, indexed):
     dst = root / 'code' / ARMS[mode]
     if dst.exists() or dst.resolve().is_relative_to(ROOT):
@@ -93,6 +122,8 @@ def materialize(root, mode, indexed):
         raise ValueError("Checkout drift")
     if mode == "frozen":
         offline(dst)
+    elif mode == 'continuation':
+        continue_commission(dst)
     else:
         live(dst, mode)
     if indexed:
@@ -102,6 +133,8 @@ def materialize(root, mode, indexed):
                    cwd=dst, check=True)
     name = "study_frozen.py" if mode == "frozen" else "study_render.py"
     subprocess.run(["git", "add", "--", "generation/" + name], cwd=dst, check=True)
+    if mode == 'continuation':
+        subprocess.run(["git", "add", "--", "generation/study_inherit.py"], cwd=dst, check=True)
     subprocess.run(["git", "-c", "user.name=SciDat laboratory", "-c", "user.email=scidat@localhost",
                     "commit", "-qm", "Materialize " + ARMS[mode] + " from " + ref], cwd=dst, check=True)
     # This checkout is private, even its remote points only to a local repository.

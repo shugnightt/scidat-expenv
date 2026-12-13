@@ -35,15 +35,19 @@ def check(root, mode):
             ensure(rows == run(sources, False) and len(rows) == 60, "Frozen replay")
             info.update(frozen=len(rows), calls=0)
         else:
-            ensure(cfg["reasoning_effort"] == "low" and pair["mode"] == mode, "Study mode")
-            commission = mode == 'commission'
+            commission = mode in ('commission', 'continuation')
+            ensure(cfg["reasoning_effort"] == "low"
+                   and pair["mode"] == ('commission' if commission else 'rewrite'), "Study mode")
             if commission:
                 from generation.screening import summary_length_screening
                 for text in ("Content: foo Profile: bar", "**Content**: foo **Profile:** bar",
                              "**Содержание:** тема **Профиль**: форма"):
                     ensure(summary_length_screening("abc " * 18, text)["reason"] is None, "Screening")
-                for bad in ("Content: foo", "Content: foo Content: bar Profile: qux",
-                            "Profile: bar Content: foo", "Content: " + "abc " * 15 + " Profile: bar"):
+                for odd in ("Content: foo", "Content: foo Content: bar Profile: qux",
+                            "Profile: bar Content: foo", "Задача: тема. Профиль: обзор."):
+                    outcome = summary_length_screening("abc " * 30, odd)
+                    ensure((outcome["reason"] is None) == (mode == 'continuation'), "Label gate")
+                for bad in ("", "content " * 22, "Content: " + "abc " * 15 + " Profile: bar"):
                     ensure(summary_length_screening("abc " * 18, bad)["reason"] is not None, "Bad pass")
             for source in sources:
                 summary = "TEST_MATERIAL_FROM_STAGE_1" if commission else None

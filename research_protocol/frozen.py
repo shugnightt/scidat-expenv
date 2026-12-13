@@ -62,7 +62,7 @@ def generate(sources, output_dir, config, *, progress, synthetic=False):
         inherited["included"].append({k: old[k] for k in ("source_id", "source_sha256", "article_sha256")})
         rows.append(row)
         progress("generation", len(rows), len(sources), attempts_started=0, inherited=len(rows))
-    lineage = output_dir / "inheritance.json"
+    lineage = output_dir.parent / "provenance/inheritance.json"
     if lineage.exists() and read(lineage) != inherited:
         raise ValueError("Different frozen provenance")
     save(lineage, inherited)
