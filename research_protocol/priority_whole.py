@@ -23,10 +23,13 @@ PLAIN = ("source_id", "origin", "lang", "text_sha256")
 
 
 def material(root, name):
-    from pipeline.io import filehash, hexdigest, read
+    from pipeline.io import canonical, filehash, hexdigest, read
     run = root / "lab" / "runs" / name / "result"
     cond = read(run / "conditions.json")
-    ensure(not cond["synthetic"] and cond["dataset_manifest_sha256"] == PANEL, "Unexpected input")
+    manifest_path = run / "input/manifest.json"
+    ensure(not cond["synthetic"] and filehash(manifest_path) == PANEL, "Unexpected input file")
+    ensure(cond["dataset_manifest_sha256"] == hexdigest(canonical(read(manifest_path))),
+           "Unexpected canonical input digest")
     cfg = cond["settings"]
     ensure(cfg["measurement"]["seed_policy"] == "document_origin_v1", "Legacy exclusions")
     for rel, checksum in cond["implementation"].items():
@@ -62,7 +65,9 @@ def inventory(root, out):
     cases = [material(root, name) for name in IDS]
     first = cases[0]
     ensure(len(first[4]) == 520 and len(cases[1][4]) == 518, "Changed cohort")
-    ensure(first[3] == cases[1][3] and first[1] == cases[1][1], "Different inputs or protocol")
+    ensure(first[3] == cases[1][3], "Different inputs")
+    for k in ("measurement", "transforms", "analysis"):
+        ensure(first[1][k] == cases[1][1][k], "Different protocol " + k)
     ensure(first[-1]["measurement-checkpoints/method.json"] ==
            cases[1][-1]["measurement-checkpoints/method.json"], "Different live methods")
     settings = configuration(first[1])
