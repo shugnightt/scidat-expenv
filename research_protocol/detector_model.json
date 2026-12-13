@@ -1,0 +1,13 @@
+{
+  "repository": "microsoft/mdeberta-v3-base",
+  "files": {
+    "config.json": "bcffcd343dc5efa5ef2d5a58d2b405eed108f01cc45b48d0a907b333ec41801f",
+    "pytorch_model.bin": "6f89419baf0f1aaad5cab7d53901e36a8c1af8f6b4ab58b15db9af32df656ead",
+    "spm.model": "13c8d666d62a7bc4ac8f040aab68e942c861f93303156cc28f5c7e885d86d6e3",
+    "tokenizer_config.json": "3f3978e0c036f2c2588cac34a6047cbb0af0b0dc1814254e291028529805496d"
+  },
+  "torch": "2.6.0+cu126",
+  "transformers": "4.49.0",
+  "architecture": "deberta-v2",
+  "reference_trainer_sha256": "aebbffed1b026277bd383101f9481311f73337d445e71f0d48c1c49862e02847"
+}
