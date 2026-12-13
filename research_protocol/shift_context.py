@@ -7,13 +7,31 @@ from pathlib import Path
 import numpy as np
 from measurement.bootstrap import BOOTSTRAP_SEED, REPEATS, draws_for
 from measurement.statistics import delta_shift, index_shuffle
-from pipeline.io import filehash, lock, read
+from pipeline.analysis import balance
+from pipeline.io import filehash, hexdigest, lock, read
 
 from .assessment import ensure
 from .priority_whole import IDS, PANEL, PREFIX, freeze, retrieve
 from .uncertainty import bands, load
 
-STUDY = "paired-shifts-260-v1"
+STUDY = "paired-shifts-measured-260-v1"
+
+
+def membership(docs, roles, rows):
+    """Apply the production rules in their usual order. Never fill an undefined value."""
+    members = []
+    for i, d in docs.items():
+        s = roles[i]
+        m = dict(source_id=i, lang=s["lang"], role=s["role"], quintile=s["quintile"],
+                 status=d["status"], reason=d["reason"], rank_sha256=hexdigest(
+                     ("scidat.balance.v1:42:" + i).encode()))
+        if m["status"] == "ok":
+            r = rows[i, "generated"]
+            if r["status"] == "invalid":
+                m.update(status="excluded", reason=r["reasons"][0])
+        members.append(m)
+    balance(members)
+    return {m["source_id"]: m for m in members}
 
 
 def prepare(root):
@@ -57,15 +75,34 @@ def prepare(root):
                        planned[i]["quintile"] == roles[i]["quintile"], "Roster mismatch")
                 if j:
                     ensure(planned[i]["generated"] == r["text_sha256"], "New text mismatch")
-            ensure(r["status"] == "ok" and not r["reasons"] and
-                   all(r[k] is not None and 0 <= r[k] <= 2 for k in ("perturbation", "shuffle")),
-                   f"Undefined E5 record {i} {o}")
+            if r["status"] == "invalid":
+                # This known measurement failure requires exclusion of the whole pair.
+                # A different failure must stop the report for separate investigation.
+                ensure(j and o == "generated" and r["perturbation"] is None and
+                       r["reasons"] == ["perturbation:no_eligible_dictionary_positions"] and
+                       r["shuffle"] is not None and 0 <= r["shuffle"] <= 2, "Unreviewed invalid record")
+            else:
+                ensure(r["status"] == "ok" and not r["reasons"] and
+                       all(r[k] is not None and 0 <= r[k] <= 2 for k in ("perturbation", "shuffle")),
+                       f"Undefined E5 record {i} {o}")
         all_rows[name] = rows
     ensure(len({v["method"] for v in refs.values()}) == 1, "Changed method")
     ensure(Counter(roles[i]["lang"] for i in planned) == {"ru": 129, "en": 129}, "Language parity")
-    provenance = dict(membership=filehash(path), roles=filehash(check), inputs=filehash(base / "inputs.json"),
+    resolved = membership(docs, roles, all_rows[IDS[1]])
+    losses = {i: m for i, m in resolved.items() if m["status"] != "ok"}
+    eligible = sorted(set(resolved) - set(losses))
+    # Assertions concern the observed event, never an input to balance().
+    ensure(set(losses) == {"11721", "21241", "65599", "91836"} and
+           losses["21241"]["reason"] == "perturbation:no_eligible_dictionary_positions" and
+           all(losses[i]["reason"] == "language_balance" for i in ("65599", "91836")) and
+           set(eligible) < set(planned), "Unreviewed composition")
+    ensure(Counter(roles[i]["lang"] for i in eligible) == {"ru": 128, "en": 128},
+           "Measured balance")
+    ensure(all(not r["flags"] or i in eligible for i, r in planned.items()), "Review flags affected score")
+    provenance = dict(losses=losses, membership=filehash(path), roles=filehash(check),
+                      inputs=filehash(base / "inputs.json"),
                       receipts=refs, records=sum(r["n"] for r in refs.values()))
-    return all_rows, roles, sorted(planned), provenance
+    return all_rows, roles, eligible, provenance
 
 
 def analyze(rows, roles, group, scope):
@@ -102,7 +139,8 @@ def compare(root, report):
         rows, src = load(root / "assessment" / name / "whole")
         official = {r["source_id"] for r in rows}
         expected = set(report["scopes"]["ALL"]["parents"])
-        ensure(expected <= official and (name == IDS[0] or expected == official), "Official roster differs")
+        ensure((name == IDS[0] and len(official) == 260 and expected < official) or
+               (name == IDS[1] and expected == official), "Official roster differs")
         for scope, item in report["scopes"].items():
             subset = set(item["parents"])
             group = [r for r in rows if r["source_id"] in subset]
@@ -127,6 +165,9 @@ def main():
         rows, roles, ids, provenance = prepare(root)
         report = dict(preliminary=True, sources=provenance, program=filehash(Path(__file__)),
                       scopes={lang: analyze(rows, roles, ids, lang) for lang in ("ALL", "RU", "EN")})
+        unbalanced = sorted(ids + [i for i, m in provenance["losses"].items()
+                                   if m["reason"] == "language_balance"])
+        report["before_balance_only"] = analyze(rows, roles, unbalanced, "ALL")
         path = dest / "preview.json"
         if args.stage == "preview":
             freeze(path, report)

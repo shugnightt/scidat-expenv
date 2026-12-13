@@ -16,7 +16,8 @@ from pipeline.io import filehash, lock, read
 from research_reproduction.sampling import stream_jsonl
 from .assessment import ensure
 from .detector_transfer import WIDTH
-from .paired_panel import ARMS, NAME, PRIMARY, external
+from .paired_panel import ARMS, PRIMARY, external
+from .measured_panel import NAME
 from .paired_outcomes import check_logits, frozen, identity
 from .replication import seal
 from .transfer_stats import describe, schedule

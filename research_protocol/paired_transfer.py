@@ -12,7 +12,8 @@ from .compare_registry import TRACKS
 from .detector_assets import verified
 from .detector_kernel import fit_detector, evaluate, macro_threshold
 from .detector_transfer import WIDTH, predictor, ready, remove_io, tokenize
-from .paired_panel import ARMS, NAME, PRIMARY, ensure, external, panel
+from .paired_panel import ARMS, PRIMARY, ensure, external
+from .measured_panel import NAME, panel
 from .replication import seal
 
 INTERNAL = tuple("internal-" + arm for arm in ARMS)
@@ -39,7 +40,8 @@ def training_plan(root, arm, seed, inputs, registration, tokenizer, spec):
                   criterion="first highest validation AUROC on prefix", primary_cut=0,
                   inference="length-weighted logit difference over every non-overlapping block")
     code = {name:filehash(Path(__file__).with_name(name+".py"))
-            for name in ("detector_kernel","detector_transfer","paired_panel","paired_transfer")}
+            for name in ("detector_kernel","detector_transfer","paired_panel","paired_transfer",
+                         "measured_panel","shift_context")}
     intent = dict(arm=arm, seed=seed, settings=config, implementation=code,
                   registration=filehash(root/NAME/"split.json"), train=remove_io(train),
                   validation=remove_io(val),internal={k:remove_io(v) for k,v in tests.items()})

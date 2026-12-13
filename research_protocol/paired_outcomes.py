@@ -8,7 +8,8 @@ from pathlib import Path
 import numpy as np
 
 from pipeline.io import canonical, filehash, hexdigest, lock, read
-from .paired_panel import ARMS, NAME, PRIMARY, ensure, external, panel
+from .paired_panel import ARMS, PRIMARY, ensure, external
+from .measured_panel import NAME, panel
 from .paired_transfer import EXTRA, INTERNAL, checked, expected
 from .replication import seal
 from .transfer_stats import REPETITIONS, OUTCOMES, describe, schedule, measure

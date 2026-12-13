@@ -16,12 +16,13 @@ from pipeline.segment_source import documents, open_parent
 from .assessment import ensure, statistics, segment_records
 from .detector_transfer import WIDTH
 from .independence import matches
-from .paired_panel import NAME, ROLES
+from .paired_panel import ROLES
+from .measured_panel import NAME
 from .replication import STUDY, PILOT, FRESH, CONTROL, seal
 from .release_screen import TAG, longest_repeat
 from .writing import grams, words
 
-VIEW = "v38-internal-pairs-v1"
+VIEW = "v38-measured-internal-pairs-v1"
 SCREEN = "before-archive-v1"
 LIMIT = 50
 RUNS = (PILOT, FRESH)
@@ -73,7 +74,8 @@ def journal(root):
     counts = {role: dict(Counter(r["lang"] for r in roster if r["role"] == role and r["status"] == "ok"))
               for role in ROLES}
     ensure(all(not r["reason"] for r in roster if r["role"] != "train"), "Held-out exclusions")
-    ensure(all(counts[r]["en"] == counts[r]["ru"] for r in ROLES), "Language imbalance")
+    ensure(counts["train"]["en"] == counts["train"]["ru"], "Training language imbalance")
+    ensure(all(counts[r] == split["counts"][r] for r in ROLES if r != "train"), "Changed held-out counts")
     sheet = dict(view=VIEW, cutoff_words=LIMIT, registration=filehash(registered),
                  screen=filehash(check / "receipt.json"), source_plan=filehash(plan),
                  screen_code=rec["implementation"], counts=counts, roster=roster)

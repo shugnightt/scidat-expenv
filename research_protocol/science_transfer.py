@@ -9,7 +9,7 @@ import numpy as np
 from pipeline.io import canonical, filehash, hexdigest, lock, read
 from .detector_assets import verified
 from .detector_transfer import MODEL_SEEDS, WIDTH, groups, read_panel, ready, tokenize, predictor
-from .paired_panel import NAME, panel as matched
+from .measured_panel import NAME, panel as matched
 from .paired_outcomes import check_logits, identity, frozen as pair_frozen
 from .replication import seal
 from .science_panel import ID, N, ensure, panel, overlap
@@ -33,7 +33,7 @@ def audit(root, tests, mode):
         samples = {k:v["train"]+v["validation"] for k,v in cohorts.items()}
     for arm, docs in samples.items():
         key = digest(identity(docs))
-        dest = root/ID/(arm+"-overlap.json")
+        dest = root/ID/NAME/(arm+"-overlap.json")
         signature = filehash(root/ID/"panel.json")
         if not dest.is_file():
             result = {}
@@ -62,7 +62,7 @@ def trial(root, arm, seed):
         signature = info["receipts"]["fit"]
         best, cut = info["best"],info["cut"]
         spec = plan["settings"]["model"]
-    check = root/ID/(arm+"-overlap.json")
+    check = root/ID/NAME/(arm+"-overlap.json")
     audit_record = read(check)
     ensure(audit_record["input"]==digest(identity(plan["train"]+plan["validation"])) and
            audit_record["panel"]==filehash(root/ID/"panel.json"),"Train and validation mismatch")
@@ -80,7 +80,7 @@ def infer(root, tests, arm, seed):
     state,spec,meta = trial(root,arm,seed)
     path, identity_model = verified(root)
     ensure(identity_model==spec, "Checkpoint/tokenizer mismatch")
-    destination = root/ID/state.parent.name
+    destination = root/ID/NAME/state.parent.name
     if (destination/"checked.json").is_file():
         check(root,tests,arm,seed)
         return
@@ -115,7 +115,7 @@ def infer(root, tests, arm, seed):
 
 def check(root,tests,arm,seed):
     state,_,meta = trial(root,arm,seed)
-    folder = root/ID/state.parent.name
+    folder = root/ID/NAME/state.parent.name
     receipt = read(folder/"checked.json")
     ensure(receipt["trial"]==meta and set(receipt["files"])==set(tests), "Invalid inference receipt")
     out = {}
@@ -184,7 +184,7 @@ def report(root,tests,arms,mode):
     if mode=="final":
         matched(root,True)
         summary["archive_check"]=filehash(root/NAME/"archive-check.json")
-    seal(root/ID/("report-"+mode+".json"),summary)
+    seal(root/ID/NAME/("report-"+mode+".json"),summary)
 
 
 if __name__=="__main__":
