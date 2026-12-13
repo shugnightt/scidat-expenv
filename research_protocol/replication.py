@@ -84,7 +84,11 @@ def prepare(root):
                                    parent_manifest_sha256=inventory["input/manifest.json"],
                                    membership_sha256=inventory["tables/memberships.csv"],
                                    pilot_manifest_sha256=filehash(root/'datasets'/PANEL/'manifest.json'),
-                                   strata=by_cell,algorithm='sha256(canonical([dataset_id, purpose, source_id]))'))
+                                   cell_counts=by_cell,
+                                   strata=[dict(lang=lg,quintile=q,selected=[d["source_id"] for d in docs
+                                             if d["lang"]==lg and d["quintile"]==q])
+                                           for lg in ("ru","en") for q in range(1,6)],
+                                   algorithm='sha256(canonical([dataset_id, purpose, source_id]))'))
     destination = root/'datasets'/STUDY
     for d in docs:
         put(destination/d['path'],available[d['source_id']]['text'].encode())
