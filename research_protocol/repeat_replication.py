@@ -15,7 +15,7 @@ import sys
 from .assessment import ensure
 from .priority_whole import IDS, PREFIX, freeze, retrieve, material
 
-AREA = "replication-operators-eight-v1"
+AREA = "replication-operators-eight-v2"
 
 
 class Stage:
@@ -175,6 +175,8 @@ def main():
     import run
     from pipeline.io import lock
     from . import repeat_operators as rep
+    ensure(Path(rep.__file__).resolve().parent == Path(__file__).resolve().parent,
+           "Repeat module from a different checkout")
     run.runtime_environment(False)
     os.umask(0o077)
     area = root / "assessment" / AREA
