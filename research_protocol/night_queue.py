@@ -42,10 +42,10 @@ def audit(root, mode):
     print('IDENTICAL EXCEPT DECLARED FIELDS',name,len(checks),flush=True)
 
 
-def generate(root):
+def generate(root, modes=None):
     lab = root/'lab'
     env = dict(os.environ, SCIDAT_PARENT_WORKSPACE=str(lab))
-    for mode in NIGHT:
+    for mode in (modes if modes is not None else [k for k in NIGHT if k != 'night-repeat-large']):
         name = ARMS[mode]
         large = mode.endswith('large')
         if large:

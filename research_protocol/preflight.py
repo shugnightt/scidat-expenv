@@ -14,7 +14,7 @@ from research_protocol.replication import STUDY, PILOT, FRESH
 
 
 def check(root, mode):
-    dataset = STUDY if mode in ('replication','replication-control','night-p85-large') else PANEL
+    dataset = STUDY if mode in ('replication','replication-control') or mode.endswith('-large') else PANEL
     panel = root / 'datasets' / dataset
     panel_meta = read(root / "checks" / (dataset + ".json"))
     ensure(panel_meta['manifest_sha256'] == filehash(panel / "manifest.json"), "Panel changed")

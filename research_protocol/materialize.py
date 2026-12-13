@@ -12,7 +12,8 @@ from .replication import FRESH, CONTROL
 ROOT = Path(__file__).resolve().parents[1]
 MODULE = ROOT / 'research_protocol'
 NIGHT = {'night-a': {}, 'night-t70': {'temperature': 0.70}, 'night-p85': {'top_p': 0.85},
-         'night-t115': {'temperature': 1.15}, 'night-b': {}, 'night-p85-large': {'top_p': 0.85}}
+         'night-t115': {'temperature': 1.15}, 'night-b': {}, 'night-p85-large': {'top_p': 0.85},
+         'night-repeat-large': {}}
 ARMS = {
     **{k: 'night14-' + k[6:] + ('-260-v1' if k.endswith('large') else '-60-v1') for k in NIGHT},
     'evidence': 'iter039-evidence60-v1',
