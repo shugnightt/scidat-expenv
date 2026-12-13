@@ -21,7 +21,7 @@ def check(root, mode):
     _, sources = sources_from(panel)
     pair, cfg = load(PAIR_PATH), settings({})
     validate_pair(pair)
-    wide = mode.startswith(('wide-', 'plain-')) or mode=='replication'
+    wide = mode.startswith(('wide-', 'plain-')) or mode in ('replication','evidence')
     budget = 65536 if wide else 32768
     deadline = 7200 if wide else 3600
     ensure(cfg["concurrency"] == 20 and cfg["seed"] == 42 and cfg["article_max_completion_tokens"] == budget
@@ -42,6 +42,15 @@ def check(root, mode):
             info.update(frozen=len(rows), calls=0)
         else:
             commission = not mode.endswith('rewrite')
+            if mode=="evidence":
+                old = root/'lab/runs'/PILOT/'result'
+                pilot = read_record(old/'generation/snapshot.json')
+                ensure(len(sources)==60 and filehash(old/'input/manifest.json')==info["panel_sha256"]
+                       and cfg==pilot["config"] and pair["summary"]!=pilot["pair"]["summary"]
+                       and pair["summary"]==read(Path(__file__).with_name("evidence.json"))
+                       and all(pair[k]==pilot["pair"][k] for k in ("article","delivery","mode")),
+                       "Single intervention must retain V37b writer, panel and settings")
+                info.update(pilot_snapshot=digest(pilot),fresh=60)
             if mode=='replication':
                 pilot = read_record(root/'lab/runs'/PILOT/'result/generation/snapshot.json')
                 ensure(len(sources)==260 and cfg==pilot['config'] and
@@ -73,7 +82,7 @@ def check(root, mode):
                 last = request(cfg, pair["article"], "article", source, summary)
                 form = pair["article"][source["lang"]]
                 user = last["messages"][-1]["content"]
-                if mode.startswith("plain-") or mode=='replication':
+                if mode.startswith("plain-") or mode in ('replication','evidence'):
                     note = read(Path(__file__).with_name("delivery.json"))[source['lang']]
                     ensure(user.endswith(note if commission else note + "\n\n---\n" + source['text']),
                            "Missing delivery instruction")

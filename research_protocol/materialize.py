@@ -12,6 +12,7 @@ from .replication import FRESH, CONTROL
 ROOT = Path(__file__).resolve().parents[1]
 MODULE = ROOT / 'research_protocol'
 ARMS = {
+    'evidence': 'iter039-evidence60-v1',
     'replication': FRESH,
     'replication-control': CONTROL,
     'commission': 'iter034-commission60-v1',
@@ -201,6 +202,23 @@ def plain(checkout, mode, inherit=True):
          'synthetic=args.synthetic, previous=verified_previous(result, parent, args.synthetic))')
 
 
+def evidence(checkout):
+    """Only the first-stage messages differ from V37b. Do not inherit any live response."""
+    plain(checkout, 'plain-low', inherit=False)
+    path = checkout / "prompts/pair.json"
+    pair = read(path)
+    pair.update(id="scidat-"+ARMS["evidence"], summary=read(MODULE/"evidence.json"),
+                hypothesis="A self-contained brief preserves purpose and limits unsupported claims.",
+                delta="Supply actual evidence before defining a feasible task. Keep the V37b writer unchanged.")
+    save(path,pair)
+    shutil.copyfile(MODULE / 'source_cache.py', checkout / 'generation/study_sources.py')
+    code = checkout/'pipeline/iteration.py'
+    edit(code,'from generation.runner import generate',
+         'from generation.runner import generate\nfrom generation.study_sources import verified_previous')
+    edit(code,'synthetic=args.synthetic, previous=parent)',
+         'synthetic=args.synthetic, previous=verified_previous(result, parent, args.synthetic))')
+
+
 def materialize(root, mode, indexed):
     dst = root / 'code' / ARMS[mode]
     if dst.exists() or dst.resolve().is_relative_to(ROOT):
@@ -214,6 +232,8 @@ def materialize(root, mode, indexed):
         raise ValueError("Checkout drift")
     if mode in ("frozen", "replication-control"):
         offline(dst)
+    elif mode == 'evidence':
+        evidence(dst)
     elif mode == 'replication':
         plain(dst, 'plain-low', inherit=False)
     elif mode.startswith("plain-"):
@@ -235,7 +255,7 @@ def materialize(root, mode, indexed):
     subprocess.run(["git", "add", "--", "generation/" + name], cwd=dst, check=True)
     if mode in ('continuation', 'author-max', 'wide-max', 'wide-low', 'plain-max', 'plain-low'):
         subprocess.run(["git", "add", "--", "generation/study_inherit.py"], cwd=dst, check=True)
-    if mode.startswith("plain-"):
+    if mode.startswith("plain-") or mode == 'evidence':
         subprocess.run(["git", "add", "--", "generation/study_sources.py"], cwd=dst, check=True)
     subprocess.run(["git", "-c", "user.name=SciDat laboratory", "-c", "user.email=scidat@localhost",
                     "commit", "-qm", "Materialize " + ARMS[mode] + " from " + ref], cwd=dst, check=True)

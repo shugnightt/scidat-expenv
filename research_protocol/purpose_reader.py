@@ -20,7 +20,8 @@ from .writing import stage_info
 
 RUNS = dict(development=(REFERENCE,"iter034b-commission60-v1",PILOT,
                          "iter037a-plain-max60-v1","iter035b-plain-rewrite60-v1"),
-            replication=(CONTROL,FRESH))
+            replication=(CONTROL,FRESH),
+            evidence=("iter039-evidence60-v1",))
 STUDY = "purpose-blind-v1"
 SCHEMA = Path(__file__).with_name("purpose.json")
 PARALLEL = 20
@@ -31,7 +32,7 @@ def plan_order(rows, panel):
     for doc in rows:
         ensure(doc["is_test"] is False,"Reserved source")
         cells[doc["lang"],doc["quintile"]].append(doc["source_id"])
-    n = 1 if panel=="development" else 3
+    n = 3 if panel=="replication" else 1
     ensure(len(cells)==10 and len(rows)==(60 if n==1 else 260),"Incorrect study panel")
     reverse,repeat = set(),set()
     for ids in cells.values():
