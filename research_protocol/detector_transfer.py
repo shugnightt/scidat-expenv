@@ -22,6 +22,7 @@ from .assessment import ensure
 from .detector_assets import verified
 from .detector_kernel import fit_detector, macro_threshold, evaluate, macro_f1, encode_batch
 from .delivery_audit import project
+from .training_size import LARGE, growth
 
 MODEL_SEEDS = (20261212087, 20261212088, 20261212089)
 TRACKS = ("llmtrace-ru", "llmtrace-en")
@@ -133,13 +134,19 @@ def trial(root, name, seed, check_only):
     torch.set_num_threads(1)
     model_path, spec = verified(root)
     tok = ready(torch, transformers, model_path)
-    panel, lineage = read_panel(root, name)
-    train, val = groups(panel)
+    if name == LARGE:
+        train, val, lineage = growth(root, read_panel, groups)
+        panel = train + val
+    else:
+        panel, lineage = read_panel(root, name)
+        train, val = groups(panel)
+    expected_updates = 750 if name == LARGE else 125
+    ensure(len(train) * 5 == expected_updates * 4 and len(val) == 20, "Unexpected training counts")
     other, external_sha = {}, {}
     for track in TRACKS:
         other[track], external_sha[track] = external(root, track)
     corpus = {normal_hash(r['text']) for r in panel}
-    ensure(len(corpus) == 120, 'Panel duplicates')
+    ensure(len(corpus) == len(panel), 'Panel duplicates')
     for track, test in other.items():
         ensure(not corpus.intersection(normal_hash(r['text']) for r in test), "Normalized train/test overlap")
     widths = {}
@@ -154,7 +161,7 @@ def trial(root, name, seed, check_only):
                 seed=seed, code=filehash(Path(__file__)), kernel=filehash(Path(__file__).with_name('detector_kernel.py')),
                 external=external_sha, method=spec, length=widths, width=WIDTH, mixed_precision=False,
                 lr=5e-5, epochs=5, batch=4, accumulation=1, warmup_steps=50, weight_decay=.01,
-                updates_planned=125, criterion="first highest validation AUROC on prefix")
+                updates_planned=expected_updates, criterion="first highest validation AUROC on prefix")
     seal = directory / "plan.json"
     if seal.exists():
         ensure(read(seal)==plan, "Detection protocol changed")
@@ -175,7 +182,7 @@ def trial(root, name, seed, check_only):
     job = dict(id=trial_id, seed=seed, fit=train, validation=val)
     device = 'cuda'
     model, history, best, weights = fit_detector(torch, transformers, tok, args, job, directory, WIDTH, device)
-    ensure(history[-1]['successful_updates'] == 125, "Incomplete detector training")
+    ensure(history[-1]['successful_updates'] == expected_updates, "Incomplete detector training")
     val_scores, _ = evaluate(torch, model, tok, val, WIDTH, 12, device, False, False)
     cut = macro_threshold([r['label'] for r in val], val_scores)
     without = []

@@ -11,13 +11,14 @@ from sklearn.metrics import f1_score, roc_auc_score
 from pipeline.io import canonical, filehash, hexdigest, identifier, lock, read, save
 from .assessment import ensure
 from .detector_transfer import MODEL_SEEDS, TRACKS
+from .training_size import SMALL, LARGE
 from .uncertainty import bands
 
 REPETITIONS = 5000
 OUTCOMES = ("auroc", "macro_f1")
 
 
-def frozen(root, run, seed):
+def frozen(root, run, seed, scale=False):
     trial = identifier(run) + '-' + str(seed)
     folder = root / 'transfer60-v1' / trial
     receipt = read(folder / 'verification.json')
@@ -28,13 +29,21 @@ def frozen(root, run, seed):
         ensure(filehash(folder / filename) == sha, "Transfer hash mismatch " + filename)
     plan = read(folder / 'plan.json')
     curve = read(folder / 'learning-curve.json')
+    expected = 150 if run == LARGE else 25
     ensure(plan["run"] == run and plan["seed"] == seed and len(curve) == 5 and
            max(curve, key=lambda x:x["validation_auc_first"]) == receipt["best"] and
-           [c["successful_updates"] for c in curve] == [25, 50, 75, 100, 125], "Training identity")
+           plan["updates_planned"] == 5*expected and len(plan["train"]) == 4*expected and
+           [c["successful_updates"] for c in curve] == [expected*i for i in range(1,6)], "Training identity")
     fixed = {k:v for k, v in plan.items() if k not in ('seed','run','length','source','train','validation')}
     for part in ('train', 'validation'):
         fixed[part] = [{k:v for k,v in row.items() if not row['label'] or k not in ('sha','length')}
                        for row in plan[part]]
+    if scale:
+        initial = read(root / 'transfer60-v1' / (SMALL+'-'+str(seed)) / 'plan.json')
+        ensure(plan['validation']==initial['validation'] and all(row in plan['train'] for row in initial['train'])
+               and plan["kernel"] == initial["kernel"], "Invalid size comparison")
+        for field in ("updates_planned","code","train"):
+            fixed.pop(field)
     other = {slug:read(folder / (slug + '.json')) for slug in TRACKS}
     return hexdigest(canonical(fixed)), filehash(folder / 'verification.json'), other
 
@@ -94,7 +103,9 @@ def describe(array):
 
 
 def compare(root, study, names, seeds):
-    trials = {(run, seed):frozen(root, run, seed) for run in names for seed in seeds}
+    scale = LARGE in names
+    ensure(not scale or names == [SMALL,LARGE], "Use small then large V2 panels in a separate contrast")
+    trials = {(run, seed):frozen(root, run, seed, scale) for run in names for seed in seeds}
     ensure(len({v[0] for v in trials.values()}) == 1, "Changed training settings, split or test")
     result = dict(arms=names, repeats=REPETITIONS, model_seeds=list(seeds), tracks={},
                   signatures={run+'-'+str(seed):v[1] for (run,seed),v in trials.items()},
@@ -144,13 +155,15 @@ def main():
     parser.add_argument('root',type=Path)
     parser.add_argument('study')
     parser.add_argument('names',nargs='+')
-    parser.add_argument('--all-seeds',action='store_true')
+    number = parser.add_mutually_exclusive_group()
+    number.add_argument('--all-seeds',action='store_true')
+    number.add_argument('--two-seeds',action='store_true')
     opt = parser.parse_args()
     ensure(len(set(opt.names))==len(opt.names), "Duplicate contrast")
     os.umask(0o077)
     root = opt.root.resolve(strict=True)
     with lock(root / 'checks/transfer-comparison.lock'):
-        compare(root, opt.study, opt.names, MODEL_SEEDS if opt.all_seeds else MODEL_SEEDS[:1])
+        compare(root, opt.study, opt.names, MODEL_SEEDS[:3 if opt.all_seeds else 2 if opt.two_seeds else 1])
 
 
 if __name__ == '__main__':
