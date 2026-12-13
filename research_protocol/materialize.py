@@ -14,6 +14,9 @@ ARMS = {
     'commission': 'iter034-commission60-v1',
     'continuation': 'iter034b-commission60-v1',
     'author-max': 'iter036-commission-max60-v1',
+    'wide-max': 'iter036a-commission-max65k60-v1',
+    'wide-low': 'iter036b-commission-low65k60-v1',
+    'wide-rewrite': 'iter035a-rewrite65k60-v1',
     'rewrite': 'iter035-rewrite60-v1',
     'frozen': 'iter002-continuation60-v1',
 }
@@ -126,6 +129,35 @@ def author_max(checkout):
         body["max_completion_tokens"] = config["article_max_completion_tokens"]''')
 
 
+def wide(checkout, mode):
+    """Matched request budgets, including a direct control. One generator per account."""
+    gen = checkout / "generation"
+    if mode == 'wide-rewrite':
+        live(checkout, 'rewrite')
+    else:
+        author_max(checkout)
+        edit(gen / 'protocol.py', '''        if config["article_reasoning_effort"] != "max":''',
+             '''        if config["article_reasoning_effort"] not in ("low", "max"):''')
+        edit(gen / 'protocol.py', 'This arm uses max for the author', 'Unknown author effort')
+    pair, defaults = checkout / "prompts/pair.json", gen / 'defaults.json'
+    config = dict(read(defaults), article_max_completion_tokens=65536, stream_deadline_seconds=7200)
+    if mode != 'wide-rewrite':
+        config['article_reasoning_effort'] = mode.split('-')[1]
+    save(defaults, config)
+    experiment = read(pair)
+    save(pair, dict(experiment, id='scidat-' + ARMS[mode],
+                    delta=experiment['delta'] + ' Use the common 65536 completion budget and 7200s deadline.'))
+    code = checkout / 'pipeline/iteration.py'
+    edit(code, '''        if not args.synthetic and not variant:
+            # All checkouts under the same server account share the production quota.
+            locks.enter_context(production_lock())
+''', '')
+    # No call or retry can escape this scope. Model-free measurement can overlap the next generator.
+    edit(code, '                        with span("pipeline.generation"):',
+         '''                        guard = nullcontext() if args.synthetic else production_lock()
+                        with guard, span("pipeline.generation"):''')
+
+
 def materialize(root, mode, indexed):
     dst = root / 'code' / ARMS[mode]
     if dst.exists() or dst.resolve().is_relative_to(ROOT):
@@ -139,6 +171,8 @@ def materialize(root, mode, indexed):
         raise ValueError("Checkout drift")
     if mode == "frozen":
         offline(dst)
+    elif mode.startswith("wide-"):
+        wide(dst, mode)
     elif mode == 'author-max':
         author_max(dst)
     elif mode == 'continuation':
@@ -152,7 +186,7 @@ def materialize(root, mode, indexed):
                    cwd=dst, check=True)
     name = "study_frozen.py" if mode == "frozen" else "study_render.py"
     subprocess.run(["git", "add", "--", "generation/" + name], cwd=dst, check=True)
-    if mode in ('continuation', 'author-max'):
+    if mode in ('continuation', 'author-max', 'wide-max', 'wide-low'):
         subprocess.run(["git", "add", "--", "generation/study_inherit.py"], cwd=dst, check=True)
     subprocess.run(["git", "-c", "user.name=SciDat laboratory", "-c", "user.email=scidat@localhost",
                     "commit", "-qm", "Materialize " + ARMS[mode] + " from " + ref], cwd=dst, check=True)

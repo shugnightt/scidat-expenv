@@ -35,8 +35,13 @@ def inherit_index(out):
         cfg = conditions['settings']
         author = cfg['generation'].get("article_reasoning_effort")
         if author is not None:
-            check(author == 'max', "Invalid author effort")
+            check(author in ('max', 'low'), "Invalid author effort")
         base_generation = {k: v for k, v in cfg["generation"].items() if k != 'article_reasoning_effort'}
+        if author and base_generation['article_max_completion_tokens'] == 65536:
+            check(base_generation['stream_deadline_seconds'] == 7200, "Invalid extended deadline")
+            # Only the writer's budget is sent to the server. Inherited stage requests
+            # must still compare byte-for-byte, including the absence of a client cap.
+            base_generation.update(article_max_completion_tokens=32768, stream_deadline_seconds=3600)
         check(dict(cfg, generation=base_generation) == parent.conditions["settings"]
               and conditions["dataset_manifest_sha256"] == parent.conditions["dataset_manifest_sha256"]
               and not parent.conditions["synthetic"], "Parent config")
@@ -91,8 +96,11 @@ def reuse(job, out):
     ref = index.get((job.sid, job.name))
     if ref is None:
         check(job.name == "article" and (job.sid, "summary") in index, "Missing first stage")
-        if read_record(out / "snapshot.json")["config"].get("article_reasoning_effort"):
-            check(job.payload['reasoning_effort'] == 'max', "Changed author mode")
+        cfg = read_record(out / "snapshot.json")["config"]
+        if cfg.get("article_reasoning_effort"):
+            check(job.payload['reasoning_effort'] == cfg["article_reasoning_effort"]
+                  and job.payload['max_completion_tokens'] == cfg['article_max_completion_tokens'],
+                  "Changed author mode or budget")
         return
     check(job.previous == 0 and job.complete is None and job.payload == ref[0],
           "Prohibited regeneration or different inherited request")

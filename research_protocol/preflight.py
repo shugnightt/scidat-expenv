@@ -19,10 +19,13 @@ def check(root, mode):
     _, sources = sources_from(panel)
     pair, cfg = load(PAIR_PATH), settings({})
     validate_pair(pair)
-    ensure(cfg["concurrency"] == 20 and cfg["seed"] == 42 and cfg["article_max_completion_tokens"] == 32768,
+    budget = 65536 if mode.startswith('wide-') else 32768
+    deadline = 7200 if mode.startswith('wide-') else 3600
+    ensure(cfg["concurrency"] == 20 and cfg["seed"] == 42 and cfg["article_max_completion_tokens"] == budget
+           and cfg["stream_deadline_seconds"] == deadline,
            "Model configuration")
     info = dict(panel_sha256=panel_meta["manifest_sha256"], pair=digest(pair),
-                mode=mode, seed=cfg["seed"], concurrency=cfg["concurrency"])
+                mode=mode, seed=cfg["seed"], concurrency=cfg["concurrency"], budget=budget, deadline=deadline)
     with tempfile.TemporaryDirectory(dir=root / 'checks') as tmp:
         out = Path(tmp) / 'trial'
 
@@ -35,7 +38,7 @@ def check(root, mode):
             ensure(rows == run(sources, False) and len(rows) == 60, "Frozen replay")
             info.update(frozen=len(rows), calls=0)
         else:
-            commission = mode in ('commission', 'continuation', 'author-max')
+            commission = mode not in ('rewrite', 'wide-rewrite')
             ensure(cfg["reasoning_effort"] == "low"
                    and pair["mode"] == ('commission' if commission else 'rewrite'), "Study mode")
             if commission:
@@ -46,7 +49,7 @@ def check(root, mode):
                 for odd in ("Content: foo", "Content: foo Content: bar Profile: qux",
                             "Profile: bar Content: foo", "Задача: тема. Профиль: обзор."):
                     outcome = summary_length_screening("abc " * 30, odd)
-                    ensure((outcome["reason"] is None) == (mode in ('continuation', 'author-max')), "Label gate")
+                    ensure((outcome["reason"] is None) == (mode != 'commission'), "Label gate")
                 for bad in ("", "content " * 22, "Content: " + "abc " * 15 + " Profile: bar"):
                     ensure(summary_length_screening("abc " * 18, bad)["reason"] is not None, "Bad pass")
             for source in sources:
@@ -63,8 +66,9 @@ def check(root, mode):
                        and str(len(source["text"].split())) in user
                        and (source["text"] in user) == (not commission)
                        and (not commission or user.startswith(summary))
-                       and last["max_completion_tokens"] == 32768 and last["seed"] == 42
-                       and last['reasoning_effort'] == ('max' if mode == 'author-max' else 'low'), "Article input")
+                       and last["max_completion_tokens"] == budget and last["seed"] == 42
+                       and last['reasoning_effort'] == ('max' if mode in ('author-max', 'wide-max') else 'low'),
+                       "Article input")
             sample = [s for lang in ('ru', 'en') for s in [d for d in sources if d["lang"] == lang][:2]]
             rows = run(sample, True)
             ensure(rows == run(sample, True) and all(r['status'] == 'ok' for r in rows), "Replay")
