@@ -1,6 +1,8 @@
 """Eight independent operator repeats at full coverage. Never replaces the main estimates."""
 import argparse
 from contextlib import ExitStack
+import csv
+from io import StringIO
 import math
 import os
 from pathlib import Path
@@ -16,6 +18,8 @@ from .assessment import ensure
 ROUNDS = 8
 ORIGINAL = 'iter034-commission60-v1'
 KEY = 'whole-operators-eight-v1'
+# Original eight-round cache, git d4154ed. Only panel membership handling changes.
+LEGACY = 'b46e6f4d0e6452c18298beea7c830ec41d62f1850629d19810cb53fe5eff50da'
 
 
 def operation(turn, sid, side, language, name):
@@ -79,7 +83,7 @@ def prepare(root,area,run):
     readers, indexed = {},{}
     stats,ref = load(root/'assessment'/run/'whole')
     obs = {(r['source_id'],r['origin']):r for r in stats}
-    ensure(len(stats)==len(obs)==120,"Expected all 60 official pairs")
+    ensure(stats and len(stats)==len(obs),"Duplicate or empty official roster")
     with open_parent(root/'lab/exports'/(run+'.zip')) as archive:
         ensure(not archive.conditions['synthetic'] and run==archive.run_id, "Expected real archive")
         supplied = archive.conditions['settings']
@@ -87,9 +91,16 @@ def prepare(root,area,run):
                         synonym_fraction=.7,dose_calibration=None)
         ensure(supplied["transforms"]==expected, "Different official operators")
         cohort = {d["source_id"]:d for d in archive.json("cohort.json")}
+        members = list(csv.DictReader(StringIO(archive.bytes("tables/memberships.csv").decode("utf-8-sig"))))
+        keep = {m["source_id"] for m in members if m["status"]=="ok"}
+        ensure(len(members)==len(cohort)==60 and {m["source_id"] for m in members}==set(cohort)
+               and set(obs)=={(i,s) for i in keep for s in ("human","generated")},
+               "Use exactly the official eligible pairs from the registered panel")
         cfg = configuration(supplied)
         for i,row in enumerate(archive.json('measurements.json'),1):
             sid,side,lang = row['source_id'],row['origin'],row['lang']
+            if sid not in keep:
+                continue
             original = obs[sid,side]
             ensure(all(original[k]==row[k] for k in ('text_sha256','measurement_signature','perturbation','shuffle')),
                    "Official observation mismatch")
@@ -117,7 +128,7 @@ def prepare(root,area,run):
             indexed[ident] = dict(record,manifest_sha256=filehash(manifest))
             if i%20==0:
                 print('prepared',run,i,flush=True)
-        ensure(len(indexed)==120, "Missing preparation")
+        ensure(len(indexed)==len(obs), "Missing preparation")
         info = dict(key=KEY,archive=archive.lineage,observations=ref['observations_sha256'],cfg=cfg,
                     rounds=ROUNDS,records=indexed,code=filehash(Path(__file__)))
         freeze(area/'plans'/(run+'.json'),info)
@@ -126,10 +137,10 @@ def prepare(root,area,run):
 
 def plans(area,runs):
     all_docs,config = {},None
-    reference = None
+    reference, parent_ids = None, None
     for run in runs:
         plan = read(area/'plans'/(run+'.json'))
-        ensure(plan['key']==KEY and plan['code']==filehash(Path(__file__)) and plan["rounds"]==ROUNDS,
+        ensure(plan['key']==KEY and plan['code'] in (LEGACY,filehash(Path(__file__))) and plan["rounds"]==ROUNDS,
                "Changed repetition plan")
         cfg = plan['cfg']
         if config is None:
@@ -137,12 +148,20 @@ def plans(area,runs):
         ensure(config==cfg, "Different E5 settings")
         humans = set()
         for key,meta in plan['records'].items():
-            ensure(all_docs.setdefault(key,meta)==meta, "Changed shared record")
+            info = dict(meta, cache_code=plan["code"])
+            other = all_docs.setdefault(key,info)
+            ensure(other==dict(meta,cache_code=other["cache_code"]), "Changed shared record")
+            if plan["code"]==LEGACY:
+                other["cache_code"]=LEGACY
             if meta['origin']=='human':
                 humans.add(key)
-        if reference is None:
-            reference = humans
-        ensure(humans==reference and len(reference)==60, "Human identities do not match")
+        reference = humans if reference is None else reference & humans
+        official = {all_docs[k]["source_id"] for k in humans}
+        parent_ids = official if parent_ids is None else parent_ids & official
+    ids = {all_docs[key]["source_id"] for key in reference}
+    ensure(ids==parent_ids and len(ids)==len(reference)>=2, "No common unaltered H panel")
+    all_docs = {key:m for key,m in all_docs.items() if m["source_id"] in ids}
+    ensure({k for k,m in all_docs.items() if m["origin"]=="human"}==reference, "Human identities do not match")
     ensure(len({v['signature'] for v in all_docs.values()})==1, "Different method signatures")
     return all_docs,config
 
@@ -166,8 +185,10 @@ def execute(area,runs):
             values = {}
             for i,(ident,meta) in enumerate(sorted(records.items()),1):
                 source = area/'operators'/(ident+'.json')
-                dep = digest([meta["manifest_sha256"],turn,KEY,filehash(Path(__file__))])
+                dep = digest([meta["manifest_sha256"],turn,KEY,meta["cache_code"]])
                 def evaluate():
+                    ensure(not (area/'values'/str(turn)/(ident+'.json')).exists(),
+                           "Incompatible cache. Supply all corresponding original plans")
                     ensure(meta["manifest_sha256"]==filehash(source),"Different frozen transformation set")
                     obj = read(source)
                     record = obj['rounds'][turn]
@@ -207,7 +228,7 @@ def summarize(area,runs,study):
     for ident,meta in docs.items():
         values[ident] = []
         for turn in range(ROUNDS):
-            dep = digest([meta["manifest_sha256"],turn,KEY,code])
+            dep = digest([meta["manifest_sha256"],turn,KEY,meta["cache_code"]])
             values[ident].append(checkpoint(area/'values'/str(turn),ident,dep,missing))
     result = dict(runs=runs, code=code, inputs={k:filehash(area/'plans'/(k+'.json')) for k in runs},
                   rounds=ROUNDS,scopes={})
@@ -216,7 +237,8 @@ def summarize(area,runs,study):
         effects = {}
         for pos,run in enumerate(runs):
             obs = read(area/'plans'/(run+'.json'))['records']
-            ids = sorted({meta['source_id'] for meta in obs.values() if lang in ('ALL',meta['lang'])})
+            ids = sorted({meta['source_id'] for meta in docs.values() if lang in ('ALL',meta['lang'])})
+            ensure(len(ids)>=2, "Common language panel too small")
             by_key = {(meta['source_id'],meta['origin']):ident for ident,meta in obs.items()}
             a = [by_key[sid,'human'] for sid in ids]
             b = [by_key[sid,'generated'] for sid in ids]
