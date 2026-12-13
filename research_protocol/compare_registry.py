@@ -9,7 +9,7 @@ import numpy as np
 from pipeline.io import filehash, identifier, read, save, lock
 from research_reproduction.sampling import checked_manifest
 from .assessment import ensure, statistics
-from .uncertainty import load, SCORES
+from .uncertainty import load, population, SCORES
 
 TRACKS = ("autex23-eng", "gpt2", "hc3", "iberautex", "llmtrace-en", "llmtrace-ru", "mage",
           "mgt1-mono", "mgt1-multi", "outfox", "semeval24-mono", "semeval24-multi", "tweepfake")
@@ -78,6 +78,7 @@ def external(root, which):
 def contrast(root, refs, source, arm, scheme, fmt):
     dest = root/'assessment/uncertainty'/identifier(scheme)/fmt
     data, original = load(root/'assessment'/identifier(arm)/fmt)
+    parents = population(root, arm)
     output = dict(input_sha256=original['observations_sha256'], panels={})
     signatures = {r['measurement_signature'] for r in data}
     for scope in ('ALL','EN','RU'):
@@ -85,14 +86,16 @@ def contrast(root, refs, source, arm, scheme, fmt):
         config = read(folder/'summary.json')
         info = config['arms'][arm]
         obs = [d for d in data if scope=='ALL' or d["lang"].upper()==scope]
-        ensure(len(config['parents'])==(60 if scope=='ALL' else 30) and
+        expected = sorted(i for i, record in parents.items()
+                          if scope == 'ALL' or record['lang'].upper() == scope)
+        ensure(config['parents'] == expected and config['scope']==scope and config['fmt']==fmt and
                info['input_sha256']==original['observations_sha256'] and
                same(statistics(obs),info['point']) and same(info['point'],original['metrics'][scope]),
-               "Not the prespecified full 60-parent comparison")
+               "Use a bootstrap of this full official population, without intersection losses")
         prefix = str(config['names'].index(arm))+'_'
         fixed, flex = (matrix(folder,prefix,adaptive=x) for x in (False,True))
         ours = triple(info['point'])
-        panel = dict(ours=ours,n=info["point"]["n"], n_tts=info["point"]["valid_tts"],
+        panel = dict(ours=ours,n=info["point"]["n"], n_tts=info["point"]["valid_tts"], parents=len(expected),
                      uncertainty_sha256=filehash(folder/'summary.json'), eligible=0,all_defined=0,
                      comparable_wins=[],all_wins=[],individual=[0,0,0],details={})
         for slug, ref in sorted(refs.items()):
@@ -112,10 +115,13 @@ def contrast(root, refs, source, arm, scheme, fmt):
                 panel['individual']=[n+int(t) for n,t in zip(panel['individual'],win,strict=True)]
                 if all(win):
                     panel['comparable_wins'].append(slug)
-            entry = dict(beats=win, fixed=frequency(fixed,theirs), adaptive=frequency(flex,theirs))
+            entry = dict(beats=win, differences=[b-a for a,b in zip(ours,theirs,strict=True)],
+                         fixed=frequency(fixed,theirs), adaptive=frequency(flex,theirs))
             if fmt=='whole' and source=='external':
                 size = info["point"]["n"][0]
                 small = root/'assessment/uncertainty'/('same-size-'+slug+'-v1')/slug/str(size)
+                if size not in (30,60):
+                    small = root/'assessment/uncertainty'/('replication-size-'+slug+'-v1')/slug/str(size)
                 if (small/'summary.json').is_file():
                     meta = read(small/'summary.json')
                     ensure(meta["input_sha256"]==ref['reference_sha256'] and meta['n']==size and
