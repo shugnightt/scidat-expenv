@@ -18,6 +18,8 @@ SPECIALIST = {"specialist-request": PILOT, "specialist-evidence": "iter039-evide
 PROSPECTIVE = {
     # Mode -> run, panel, first-stage template (None means V38).
     "discovery-base": ("iter042-plain120-v1", "fresh120-discovery-v1", None),
+    "discovery-materials": ("iter043-materials120-v1", "fresh120-discovery-v1", "materials.json"),
+    "discovery-task": ("iter044-task120-v1", "fresh120-discovery-v1", "task_only.json"),
 }
 ARMS = {
     **{mode: spec[0] for mode, spec in PROSPECTIVE.items()},
@@ -305,8 +307,14 @@ def prospective(checkout, mode):
     pair = read(path)
     if first is not None:
         pair["summary"] = read(MODULE / first)
+    hypothesis = {
+        None: "Evaluate a self-contained writing assignment on unseen source groups.",
+        "materials.json": "A task with linked working notes can retain the concrete subject and task "
+                          "while supporting independent exposition.",
+        "task_only.json": "Test whether the specific task and audience alone suffice without working notes.",
+    }[first]
     save(path, dict(pair, id="scidat-" + name, panel=panel, first_stage=first or "commission.json",
-                    hypothesis="Evaluate a self-contained writing assignment on unseen source groups.",
+                    hypothesis=hypothesis,
                     delta="Fresh production. Keep V38 writer messages, deadlines and reasoning. "
                           "Order initial requests by a fixed digest of source ID."))
     # The frozen input list is sorted by language and length block. Break that dependence

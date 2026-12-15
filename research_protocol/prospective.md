@@ -29,3 +29,34 @@ cd "$SRC"
 ```
 
 The preflight validates the stored registration, the archived V38 prompt and configuration, rendering on every input, a synthetic 2+2 trial, a no-change replay and resistance to checksum corruption. The postflight independently reconstructs the messages from each source and the actual normalized brief, validates every attempt chain, the submitted text and the archive. It may also be run without `--archives` on the completed cohort during measurement for a separate provisional receipt. The historical screen is shared with the production code except for the explicit label and cap exceptions. Program checks do not certify factual correctness or realism.
+
+## Three discovery arms on the same roster
+
+Fixed without consulting any production text, judgment or measure from these 120 documents. V42 production may already be in progress. Deploy the two additions independently. No change to V42. In each language the initial system message, situation, request format, profile paragraph, full source insertion, generation settings and complete second-stage templates stay identical. Only the instruction on preparing the content of the assignment changes. Both stages are sampled afresh. Digest-based initial scheduling is unchanged.
+
+| Mode | Run | First-stage messages | Comparison |
+|---|---|---|---|
+| discovery-base | iter042-plain120-v1 | original commission | V38 procedure |
+| discovery-materials | iter043-materials120-v1 | materials.json | V43 versus V42 |
+| discovery-task | iter044-task120-v1 | task_only.json | V44 versus V42 |
+
+The V43 treatment appends one specification to the original content clause. Give the writer usable observations, linked conditions and provenance, grounded terms and notation as appropriate for the actual task. Ask for no finished prose, list of mandatory tokens, new measurements, prescribed conclusions, or fixed paper form. Working from concrete relationships may preserve the original type of work, encourage consistent reference to objects and support a less generic discussion. A loss of independent authorship, an increase in unsupported assertions or demand for missing sources, or departure from the communicative purpose would weaken the case for this addition. More extensive notes may also fail the historical cap.
+
+The V44 comparator replaces the content clause with a request for the specific task alone within the subject and setting, without transmitting evidence from the source. It may preserve independence but fail at narrow empirical tasks. A loss of task fidelity, especially when a text presents original work, argues against applying a task-only method across the board. The actual task can change with the first-stage model output. This comparison tests the effect of the procedure, not the deletion of one fixed field from an identical realized assignment. Check the realized contrast. A writer may use general knowledge in any condition.
+
+Report the following for all arms, without excluding unusual outcomes.
+
+1. Account for all 120 assignments in each arm, length, request failures, compactness screen, refusal, copy and repeat spans, generated status, measurement and segment coverage. Retain the original linguistic and scientific checks. Diagnose content length, repeated reference to domain terms and transfer of source-supported numerical and attribution cues. Do not equate exact matching with factuality.
+2. Use one balanced intersection with V42 first for the primary exploratory comparison, study `grid-discovery44-v1`. Record every arm's autonomous result plus the common-grid and adaptive-grid procedures. Pairwise intersections are secondary checks for losses. Always include signed shift, both directions of KL, W1, indexed shuffle and paired shuffle when defined. Use all SaT segments and the parent resampling of the same observational units. No segment-only ranking to override a whole-text loss.
+3. On whole documents, compare the number of strict three-way wins against the archived external sets. Repeat the matched-language joint-support diagnostic with both selections, study `discovery-44-v1`. Count all improved and deteriorated rows. Conditions are compared jointly on their respective empirical samples. Use the same frozen diagnostic fits for the [cue comparison](cue-transfer.md) with ID `discovery-44`.
+4. Read paired documents in both orientations under the same rubric. Separate strict evidence and available categorical votes. Distinguish purpose from topic, flags from verified factual error, and loss of sensitive assessments from improvement. Check any refusal, large copy or deceptive assertion directly before recommending a method. A reader from the writer family has common failure modes.
+5. The discovery panel can eliminate weak proposals and motivate an independent experiment. A direction worth a direct confirmation should improve strict wins consistently across both external selections or show a simultaneous improvement of all three over V42 without serious deterioration in coverage, scope-specific distances, purpose or independence. Gains that depend on the bins or a small number of cases require investigation, not a declaration of success. Keep alternative explanations, including the calendar time of each batch. A joint loss will prompt a change in mechanism. Freeze any confirmation rule and alternatives separately before using the 480.
+
+Repeat the baseline execution block with each MODE and RUN. For the common analysis set A, B and C to V42, V43 and V44 run names respectively and retain the same order.
+
+```sh
+"$PY" -B -m research_protocol.independence "$ROOT" independence-discovery44-v1 "$A" "$B" "$C" --archives
+"$PY" -B -m research_protocol.paired_grid "$ROOT" grid-discovery44-v1 "$A" "$B" "$C"
+"$PY" -B -m research_protocol.joint_support "$ROOT" discovery-44-v1 "$A" "$B" "$C"
+"$PY" -B -m research_protocol.cue_transfer "$ROOT" discovery-44 "$A" "$B" "$C"
+```

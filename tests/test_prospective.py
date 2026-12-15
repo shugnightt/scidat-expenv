@@ -1,11 +1,30 @@
 import unittest
 
-from pipeline.io import hexdigest
+from pipeline.io import hexdigest, read
 from research_protocol.fresh_input import partition, PANELS
-from research_protocol.prospective import outcome, screen, roles_for
+from research_protocol.prospective import MODULE, outcome, screen, roles_for
+from research_protocol.render import validate_pair
 
 
 class ProspectiveTest(unittest.TestCase):
+    def test_isolated_content_clause(self):
+        baseline = read(MODULE/"commission.json")
+        for variant in ("materials.json","task_only.json"):
+            spec = read(MODULE/variant)
+            validate_pair(dict(baseline,summary=spec))
+            for lang, mark in [("en","Content: "),("ru","Содержание: ")]:
+                plain = baseline["summary"][lang]
+                self.assertEqual(plain["system"],spec[lang]["system"])
+                def parts(txt):
+                    pre, item = txt.split(mark)
+                    clause, post = item.split("\n\n",1)
+                    return pre,clause,post
+                head, body, foot = parts(plain["text"])
+                prefix, treatment, suffix = parts(spec[lang]["text"])
+                self.assertEqual((head,foot),(prefix,suffix))
+                self.assertNotEqual(body,treatment)
+                self.assertEqual(treatment.startswith(body+" "), variant=="materials.json")
+
     def test_registration(self):
         docs = []
         for lang in ("ru","en"):
