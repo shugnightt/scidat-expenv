@@ -5,6 +5,7 @@ modules. It reads no model responses or scientific measurements. The admit
 operation runs on the server and needs only the public code and the package.
 """
 from collections import Counter, defaultdict
+from dataclasses import dataclass
 import argparse
 import json
 import os
@@ -21,13 +22,36 @@ SEED = 2026121501
 EXPECTED = {"ru": 300, "en": 300}
 
 
+@dataclass(frozen=True)
+class Intake:
+    name: str
+    seed: int
+    # (panel ID, assignments per language and length block, size of each held-out split)
+    parts: tuple
+    # (prior package, its panels)
+    prior: tuple = ()
+
+    @property
+    def cell(self):
+        return sum(n for _,n,_ in self.parts)
+
+    @property
+    def expected(self):
+        return {lang:5*self.cell for lang in ("ru","en")}
+
+
+ORIGINAL = Intake(PACKAGE,SEED,((PANELS[0],12,1),(PANELS[1],48,5)))
+REFRESH = Intake("refresh240-20261215-v1",2026121502,(("refresh240-development-v1",24,2),),
+                 ((PACKAGE,PANELS),))
+
+
 def check(condition, reason):
     if not condition:
         raise ValueError(reason)
 
 
-def rank(tag, group):
-    return hexdigest(canonical([PACKAGE, tag, group]))
+def rank(tag, group, design=ORIGINAL):
+    return hexdigest(canonical([design.name, tag, group]))
 
 
 def normalized(text):
@@ -38,9 +62,9 @@ def elib(value):
     return str(value).strip() if str(value).strip().isdigit() and int(value) else None
 
 
-def history(root):
+def history(root, design=ORIGINAL):
     """Take every assignment, irrespective of generation, measurement or training status."""
-    files = sorted(p for p in (root/"datasets").glob("*/manifest.json") if p.parent.name != PACKAGE)
+    files = sorted(p for p in (root/"datasets").glob("*/manifest.json") if p.parent.name != design.name)
     files += sorted((root/"runs").glob("iter*/result/input/manifest.json"))
     check(files, "Missing input history")
     groups, raw, norm, ids, digests = set(), set(), set(), set(), []
@@ -55,18 +79,34 @@ def history(root):
             check(p.resolve().is_relative_to(path.parent.resolve()) and filehash(p)==d["sha256"],
                   "Changed prior source")
             norm.add(normalized(p.read_bytes().decode()))
+    for prior,_ in design.prior:
+        archive = root/".runtime/day15"/(prior+".zip")
+        with zipfile.ZipFile(archive) as z:
+            prefix = prior+"/"
+            m = z.read(prefix+"manifest.json")
+            manifest = json.loads(m)
+            check(manifest["dataset_id"]==prior and len(manifest["documents"])==manifest["count"]
+                  and z.testzip() is None, "Damaged prior allocation")
+            digests.append(hexdigest(m))
+            for d in manifest["documents"]:
+                data = z.read(prefix+d["path"])
+                check(hexdigest(data)==d["sha256"], "Damaged prior text")
+                groups.add(d["duplicate_group"])
+                raw.add(d["source_sha256"])
+                ids.add(elib(d.get("elibID")))
+                norm.add(normalized(data.decode()))
     ids.discard(None)
     return groups, raw, norm, ids, sorted(digests)
 
 
-def candidates(root):
+def candidates(root, design=ORIGINAL):
     from selection.pool import load_pool, verified_bytes
     from selection.release import candidates as ordered
     from preprocessing import normalize
 
     pool = root/"local_pool"
     source, rows = load_pool(pool)
-    groups, raw, norm, ids, manifests = history(root)
+    groups, raw, norm, ids, manifests = history(root,design)
     history_count = len(groups)
     protected = set()
     for r in rows:
@@ -83,7 +123,7 @@ def candidates(root):
     ids.discard(None)
     used = dict(history=manifests, historical_groups=history_count, protected_groups=len(protected),
                 blocked_groups=len(blocked), excluded_norms=hexdigest(canonical(sorted(norm))))
-    queues = ordered(rows, SEED)
+    queues = ordered(rows, design.seed)
     for lang in ("ru", "en"):
         accepted = 0
         for family in queues[lang]:
@@ -105,7 +145,7 @@ def candidates(root):
             norm.update(entry[4] for entry in candidates)
             yield source, used, family, candidates[0]
             accepted += 1
-            if accepted == EXPECTED[lang]:
+            if accepted == design.expected[lang]:
                 break
 
 
@@ -113,29 +153,29 @@ def serialize(data):
     return (json.dumps(data, ensure_ascii=False, indent=2)+"\n").encode()
 
 
-def pack(root, dest):
-    """Build only the 600 selected normalized inputs. Do not copy the catalog or previous texts."""
+def pack(root, dest, design=ORIGINAL):
+    """Build only the selected normalized inputs. Do not copy the catalog or previous texts."""
     from preprocessing import identity
     from selection import release
     from selection.release import PACKAGE_GUIDE, TEXT_GUIDE
 
-    check(dest.name == PACKAGE+".zip" and not dest.exists(), "Use a fresh private destination")
+    check(dest.name == design.name+".zip" and not dest.exists(), "Use a fresh private destination")
     dest.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=dest.parent) as tmp:
         target = Path(tmp)/dest.name
         counts, docs = Counter(), []
         with zipfile.ZipFile(target,"x",compression=zipfile.ZIP_DEFLATED) as z:
             def write(path, data):
-                info = zipfile.ZipInfo(PACKAGE+"/"+path, (2026,12,15,0,0,0))
+                info = zipfile.ZipInfo(design.name+"/"+path, (2026,12,15,0,0,0))
                 info.compress_type = zipfile.ZIP_DEFLATED
                 info.create_system = 3
                 info.external_attr = 0o600 << 16
                 z.writestr(info, data)
             write("AGENTS.md", PACKAGE_GUIDE.encode())
             write("texts/AGENTS.md", TEXT_GUIDE.encode())
-            for source, used, family, (row, data, text, changes, _) in candidates(root):
+            for source, used, family, (row, data, text, changes, _) in candidates(root,design):
                 lang, group = row["lang"], row["duplicate_group"]
-                if counts[lang] == EXPECTED[lang]:
+                if counts[lang] == design.expected[lang]:
                     continue
                 payload = text.encode()
                 doc = dict(source_id=group, duplicate_group=group, source_file=row["file"],
@@ -150,16 +190,16 @@ def pack(root, dest):
                 docs.append(doc)
                 write(doc["path"], payload)
                 counts[lang] += 1
-                if counts == EXPECTED:
+                if counts == design.expected:
                     break
-            check(counts == EXPECTED, "Not enough distinct sources")
-            for lang in EXPECTED:
+            check(counts == design.expected, "Not enough distinct sources")
+            for lang in design.expected:
                 group = sorted((d for d in docs if d["lang"] == lang), key=lambda d:(d["chars"],d["source_id"]))
                 for i, d in enumerate(group):
                     d["quintile"] = 1+5*i//len(group)
-            manifest = dict(schema_version=1, dataset_id=PACKAGE,
+            manifest = dict(schema_version=1, dataset_id=design.name,
                             pool={k:source[k] for k in ("scan_id","policy_version","catalog_sha256")},
-                            selection=dict(mode="fresh_group_v1", seed=SEED, requested_count=len(docs),
+                            selection=dict(mode="fresh_group_v1", seed=design.seed, requested_count=len(docs),
                                            imrad_only=False, reserved_test_split_excluded=True, **used,
                                            release_code=filehash(Path(release.__file__)),
                                            pack_code=code_hash()),
@@ -168,13 +208,13 @@ def pack(root, dest):
         with zipfile.ZipFile(target) as z:
             check(z.testzip() is None and len(z.namelist()) == len(docs)+3, "Corrupt package")
             for d in docs:
-                check(hexdigest(z.read(PACKAGE+"/"+d["path"])) == d["sha256"], "Package text drift")
+                check(hexdigest(z.read(design.name+"/"+d["path"])) == d["sha256"], "Package text drift")
         target.rename(dest)
-    print(PACKAGE, dict(counts), len(used["history"]), used["historical_groups"], used["protected_groups"],
+    print(design.name, dict(counts), len(used["history"]), used["historical_groups"], used["protected_groups"],
           "sha256", filehash(dest), "manifest", hexdigest(serialize(manifest)), flush=True)
 
-def partition(docs):
-    check(len(docs) == 600 == len({d["source_id"] for d in docs}) ==
+def partition(docs, design=ORIGINAL):
+    check(len(docs) == 10*design.cell == len({d["source_id"] for d in docs}) ==
           len({d["duplicate_group"] for d in docs}) == len({d["sha256"] for d in docs}),
           "Nonunique sources")
     ids = [x for d in docs if (x:=elib(d["elibID"]))]
@@ -182,17 +222,19 @@ def partition(docs):
     cells = defaultdict(list)
     for d in docs:
         check(d["is_test"] is False and d["duplicate_group"] == d["source_id"] and
-              d["lang"] in EXPECTED and d["quintile"] in range(1,6), "Invalid private group")
+              d["lang"] in design.expected and d["quintile"] in range(1,6), "Invalid private group")
         cells[d["lang"], d["quintile"]].append(d)
-    check(len(cells)==10 and {len(v) for v in cells.values()}=={60}, "Unequal cells")
-    result = {k:[] for k in PANELS}
+    check(len(cells)==10 and {len(v) for v in cells.values()}=={design.cell}, "Unequal cells")
+    result = {k:[] for k,_,_ in design.parts}
     roles = {}
     for _, cell in sorted(cells.items()):
-        group = sorted(cell, key=lambda x:rank("panel", x["source_id"]))
-        for name, members in zip(PANELS,(group[:12],group[12:]),strict=True):
+        group = sorted(cell, key=lambda x:rank("panel", x["source_id"],design))
+        offset = 0
+        for name,size,n in design.parts:
+            members = group[offset:offset+size]
+            offset += size
             result[name].extend(members)
-            n = 1 if name==PANELS[0] else 5
-            for i, d in enumerate(sorted(members,key=lambda x:rank("role",x["source_id"]))):
+            for i, d in enumerate(sorted(members,key=lambda x:rank("role",x["source_id"],design))):
                 role = "validation" if i<n else "internal_test" if i<2*n else "train"
                 roles[d["source_id"]] = dict(panel=name, role=role, group=d["duplicate_group"],
                                              h=d["sha256"], lang=d["lang"], quintile=d["quintile"])
@@ -208,30 +250,42 @@ def write_once(path, data):
         f.write(data)
 
 
-def admit(root, archive, sha):
+def admit(root, archive, sha, design=ORIGINAL):
     from pipeline.iteration import sources_from
 
-    check(filehash(archive)==sha and archive.name==PACKAGE+".zip", "Transport mismatch")
+    check(filehash(archive)==sha and archive.name==design.name+".zip", "Transport mismatch")
     with zipfile.ZipFile(archive) as z:
         names = z.namelist()
-        check(len(names) == len(set(names)) == 603 and
+        check(len(names) == len(set(names)) == 10*design.cell+3 and
               sum(i.file_size for i in z.infolist()) < 2**30, "Unexpected input inventory")
-        prefix = PACKAGE+"/"
+        prefix = design.name+"/"
         m = z.read(prefix+"manifest.json")
         base = json.loads(m)
-        check(base["dataset_id"]==PACKAGE and base["count"]==600 and base["languages"]==EXPECTED
-              and base["selection"]["seed"]==SEED and base["selection"]["reserved_test_split_excluded"]
+        check(base["dataset_id"]==design.name and base["count"]==10*design.cell and base["languages"]==design.expected
+              and base["selection"]["seed"]==design.seed and base["selection"]["reserved_test_split_excluded"]
               and base["selection"]["pack_code"]==code_hash(), "Package configuration mismatch")
         docs = base["documents"]
-        panels, roles = partition(docs)
+        panels, roles = partition(docs,design)
         check(set(names)=={prefix+d["path"] for d in docs} |
               {prefix+k for k in ("manifest.json","AGENTS.md","texts/AGENTS.md")}, "Unexpected member")
         vault = root/"vault"/"iter002-science400-v2"/"result"/"input"
         previous = [vault, *(root/"datasets"/k for k in ("study60-continuation-v1","study260-replication-v1"))]
-        occupied, normalized_prior, publications = set(), set(), set()
+        for prior,parts in design.prior:
+            seal = read(root/"checks"/(prior+".json"))
+            check(seal["panel_sha256"] in base["selection"]["history"] and
+                  set(seal["panels"])==set(parts),"Prior package not excluded")
+            for panel in parts:
+                folder = root/"datasets"/panel
+                check(filehash(folder/"manifest.json")==seal["panels"][panel]["manifest_sha256"],
+                      "Altered prior panel")
+                previous.append(folder)
+        occupied, normalized_prior, publications, raw = set(), set(), set(), set()
         history_sha = {}
         for folder in previous:
-            _, prior = sources_from(folder)
+            saved, prior = sources_from(folder)
+            for d in saved['documents']:
+                raw.add(d['source_sha256'])
+                publications.add(elib(d.get('elibID')))
             history_sha[folder.parent.name if folder==vault else folder.name] = filehash(folder/"manifest.json")
             for d in prior:
                 occupied.add(d["duplicate_group"])
@@ -249,7 +303,8 @@ def admit(root, archive, sha):
                   and d["bytes"]==len(payload) and d["words"]==len(text.split()), "Corrupt input")
             sig = normalized(text)
             check(sig not in normalized_prior and sig not in new and d["duplicate_group"] not in occupied
-                  and elib(d["elibID"]) not in publications, "Overlap with server history")
+                  and elib(d["elibID"]) not in publications and d["source_sha256"] not in raw,
+                  "Overlap with server history")
             new.add(sig)
             payloads[d["source_id"]] = payload
     receipt = dict(package_sha256=sha, panel_sha256=hexdigest(m), code=code_hash(), parents=history_sha,
@@ -258,7 +313,7 @@ def admit(root, archive, sha):
         dest = root/"datasets"/name
         counts = dict(Counter(d["lang"] for d in items))
         tab = dict(base, dataset_id=name, documents=items, count=len(items), languages=counts,
-                   selection=dict(mode="fresh_partition_v1", parent=PACKAGE, manifest_sha256=hexdigest(m),
+                   selection=dict(mode="fresh_partition_v1", parent=design.name, manifest_sha256=hexdigest(m),
                                   reserved_test_split_excluded=True, protocol=code_hash()))
         for d in items:
             write_once(dest/d["path"], payloads[d["source_id"]])
@@ -271,7 +326,7 @@ def admit(root, archive, sha):
         receipt["panels"][name] = summary
         print(name, len(items), counts, dict(Counter(r["role"] for r in roles.values() if r["panel"]==name)),
               summary["manifest_sha256"], flush=True)
-    write_once(root/"checks"/(PACKAGE+".json"), serialize(receipt))
+    write_once(root/"checks"/(design.name+".json"), serialize(receipt))
     print("verified", len(new), "roles", hexdigest(canonical(roles)), flush=True)
 
 
@@ -285,16 +340,18 @@ def main():
     parser.add_argument("root", type=Path)
     parser.add_argument("archive", type=Path)
     parser.add_argument("--sha256")
+    parser.add_argument("--refresh", action="store_true")
     args = parser.parse_args()
     root = args.root.resolve(strict=True)
+    design = REFRESH if args.refresh else ORIGINAL
     dest = args.archive.resolve()
     os.umask(0o077)
     if args.mode=="pack":
         check(dest.is_relative_to(root/".runtime") and args.sha256 is None, "Use a private ignored path")
-        pack(root, dest)
+        pack(root, dest, design)
     else:
-        with lock(root/"checks"/(PACKAGE+".lock")):
-            admit(root, dest, args.sha256)
+        with lock(root/"checks"/(design.name+".lock")):
+            admit(root, dest, args.sha256, design)
 
 
 if __name__=="__main__":

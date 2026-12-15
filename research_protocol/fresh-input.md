@@ -17,3 +17,17 @@ python -B -m research_protocol.fresh_input pack . .runtime/day15/fresh600-202612
 ```
 
 The artifact digest must be obtained at the input station independently of the server copy. Store roles and receipts privately. A repeat admission checks exact identity. Any change to the pool, history, normalization or sampling conditions needs a new package ID. No study uses a generated response to decide which sources enter these panels.
+
+## Second development panel
+
+The first 120 were used to choose several interventions. To reduce adaptation to those documents, allocate a new 240 from the original screened population. This is a new development comparison. It does not open confirmation or replace failed texts from other panels. Repeat the V42 procedure and compare alternatives according to their separate designs. No screening on outcome, domain, names, surface markers, ease, agreement or any score.
+
+First reproduce the initial intake with its frozen source revision 5b226ad. Its package and sealed server manifests are inputs to the new design. The ingestion program is fingerprinted, so legacy packages must be admitted by their original version. With the new program use the same local history and add the entire previous 600 assignment, including aliases, publication identities and normalized hashes. Require the exact parent manifest digest in the excluded history at admission. Use seed 2026121502 in the same private selection routine, take 120 per language and recompute length quintiles within language. Allocate 20 train, 2 validation and 2 internal-test groups per cell by the existing design-specific rank. Lock roles before any new generation. Verify both private panels against their receipts on the server.
+
+```sh
+# Private input station
+python -B -m research_protocol.fresh_input pack . .runtime/day15/refresh240-20261215-v1.zip --refresh
+# Research server
+"$PY" -B -m unittest discover -s tests -p test_fresh_input.py
+"$PY" -B -m research_protocol.fresh_input admit "$ROOT" "$HOME/refresh240-20261215-v1.zip" --sha256 "$DIGEST" --refresh
+```

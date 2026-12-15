@@ -32,3 +32,20 @@ class FreshInputTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 partition(rows)
         self.assertEqual(normalized("Ｔext\nПример"), normalized("text пример"))
+
+    def test_refresh(self):
+        from research_protocol.fresh_input import REFRESH, ORIGINAL
+        rows = [r for i,r in enumerate(docs()) if i%60<24]
+        result, roles = partition(rows,REFRESH)
+        self.assertEqual((result, roles), partition(rows[::-1],REFRESH))
+        self.assertEqual(list(result), ["refresh240-development-v1"])
+        self.assertEqual(REFRESH.expected, {"ru":120,"en":120})
+        self.assertEqual(REFRESH.prior, ((ORIGINAL.name,PANELS),))
+        self.assertNotEqual(REFRESH.seed, ORIGINAL.seed)
+        for lg in ("ru","en"):
+            for q in range(1,6):
+                cell = Counter(v["role"] for v in roles.values() if v["lang"]==lg and v["quintile"]==q)
+                self.assertEqual(cell, {"train":20,"validation":2,"internal_test":2})
+        for corrupted in (rows[:-1], [rows[1],*rows[1:]], docs()):
+            with self.assertRaises(ValueError):
+                partition(corrupted,REFRESH)
