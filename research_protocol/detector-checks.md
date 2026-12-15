@@ -45,3 +45,13 @@ done
 ```
 
 The optional flag `--check` seals the fit design without starting training. Completed trials are verified on re-entry. Keep unfinished weight or learning-curve files for separate investigation.
+
+After all four verified fits, use these commands in the same environment.
+
+```sh
+"$PY" -B -m unittest discover -s tests -p test_dash_outcomes.py
+"$PY" -B -u -m research_protocol.dash_outcomes "$ROOT" paired
+"$PY" -B -u -m research_protocol.dash_outcomes "$ROOT" extra
+```
+
+The two parts have separate score receipts in dash-test-314-v1. Use `--report-only` to reconstruct the analysis. Recheck fits and checkpoints, transformed input identities, original scores and every paired draw. In the two new cells run full inference including unchanged inputs. Check the original condition mapping hashes against the earlier intervention. Only the matched pipeline is evaluated for the additional tests. All new predictions retain the original ID, raw SHA-256 and input SHA-256 after mapping where applicable. Equal-weight means across seeds apply to outcomes, not to the underlying model scores.
