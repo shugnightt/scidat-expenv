@@ -9,6 +9,7 @@ from generation.records import digest, load, read_record
 from pipeline.io import filehash, hexdigest, read, save
 from pipeline.iteration import generate, sources_from
 from research_protocol.materialize import ARMS, NIGHT, SPECIALIST, PROSPECTIVE
+from research_protocol.extract_plan import EXTRACT
 from research_protocol.assignment import FIXED, PANEL as DISCOVERY
 from research_protocol.panel import PANEL, PARENT, ensure
 from research_protocol.replication import STUDY, PILOT, FRESH
@@ -18,7 +19,7 @@ def check(root, mode):
     dataset = STUDY if mode in ('replication','replication-control') or mode.endswith('-large') else PANEL
     if mode in PROSPECTIVE:
         dataset = PROSPECTIVE[mode][1]
-    if mode in FIXED:
+    if mode in EXTRACT or mode in FIXED:
         dataset = DISCOVERY
     panel = root / 'datasets' / dataset
     panel_meta = read(root / "checks" / (dataset + ".json"))
@@ -26,7 +27,7 @@ def check(root, mode):
     _, sources = sources_from(panel)
     pair, cfg = load(PAIR_PATH), settings({})
     validate_pair(pair)
-    wide = (mode in FIXED or mode in PROSPECTIVE or mode in SPECIALIST or mode in NIGHT
+    wide = (mode in EXTRACT or mode in FIXED or mode in PROSPECTIVE or mode in SPECIALIST or mode in NIGHT
             or mode.startswith(('wide-', 'plain-')) or mode in ('replication','evidence'))
     budget = 65536 if wide else 32768
     deadline = 7200 if wide else 3600
@@ -47,7 +48,10 @@ def check(root, mode):
             ensure(rows == run(sources, False) and len(rows) == (260 if dataset==STUDY else 60), "Frozen replay")
             info.update(frozen=len(rows), calls=0)
         else:
-            commission = not mode.endswith('rewrite')
+            commission = not mode.endswith('rewrite') and mode!='extract-only'
+            if mode in EXTRACT:
+                from research_protocol.extract_audit import verify_parent
+                info.update(verify_parent(root,mode,sources,pair,cfg))
             if mode in FIXED:
                 from research_protocol.fixed_briefs import verify_parent
                 info.update(verify_parent(root,mode,sources,pair,cfg))
@@ -110,14 +114,14 @@ def check(root, mode):
                            {k:last[k] for k in keys.intersection(last)} == NIGHT[mode], 'Sampler leaked')
                 form = pair["article"][source["lang"]]
                 user = last["messages"][-1]["content"]
-                if mode in FIXED or mode in PROSPECTIVE or mode in SPECIALIST or mode in NIGHT or mode.startswith("plain-") or mode in ('replication','evidence'):
+                if mode in EXTRACT or mode in FIXED or mode in PROSPECTIVE or mode in SPECIALIST or mode in NIGHT or mode.startswith("plain-") or mode in ('replication','evidence'):
                     note = read(Path(__file__).with_name("delivery.json"))[source['lang']]
-                    ensure(user.endswith(note if commission else note + "\n\n---\n" + source['text']),
+                    ensure(user.endswith(note if commission or mode in EXTRACT else note + "\n\n---\n" + source['text']),
                            "Missing delivery instruction")
                 ensure(last["messages"][0]["content"] == form["system"]
                        and (str(len(source["text"].split())) in user if pair.get("word_hint",True)
                             else user == summary+"\n\n"+note)
-                       and (source["text"] in user) == (not commission)
+                       and (source["text"] in user) == (not commission and mode not in EXTRACT)
                        and (not commission or user.startswith(summary))
                        and last["max_completion_tokens"] == budget and last["seed"] == 42
                        and last['reasoning_effort'] == ('max' if mode.endswith('-max') else 'low'),

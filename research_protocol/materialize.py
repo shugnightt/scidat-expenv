@@ -8,6 +8,7 @@ import sys
 
 from pipeline.io import filehash, read, save
 from .assignment import FIXED, PARENT as ASSIGNMENT_PARENT, proposal
+from .extract_plan import EXTRACT, TASK, proposal as extract_proposal
 from .replication import FRESH, CONTROL, PILOT
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -23,6 +24,7 @@ PROSPECTIVE = {
     "discovery-task": ("iter044-task120-v1", "fresh120-discovery-v1", "task_only.json"),
 }
 ARMS = {
+    **EXTRACT,
     **{mode: spec[0] for mode, spec in FIXED.items()},
     **{mode: spec[0] for mode, spec in PROSPECTIVE.items()},
     'specialist-request': 'iter040-specialist-request60-v2',
@@ -310,20 +312,60 @@ def isolate_screening(checkout):
          "from .study_screening import summary_length_screening")
 
 
-def fixed_writer(checkout, mode):
+def reuse_writer(checkout, pair, parent, module):
     """Keep the original brief, roster, scheduler and measurement parent."""
     wide(checkout, "wide-low", inherit=True)
     isolate_screening(checkout)
-    save(checkout/"prompts/pair.json", proposal(mode))
+    save(checkout/"prompts/pair.json", pair)
     inherited = checkout/"generation/study_inherit.py"
     edit(inherited, 'STRICT = "iter034-commission60-v1"',
-         'from research_protocol.assignment import valid_writer\n\nSTRICT = "'+ASSIGNMENT_PARENT+'"')
+         'from research_protocol.'+module+' import valid_writer\n\nSTRICT = "'+parent+'"')
     edit(inherited, "              and current['pair']['article'] == snap['pair']['article']",
          "              and valid_writer(current['pair'], snap['pair'])")
     old = inherited.read_text(encoding="utf-8")
     edit(inherited, old[old.index("        base_generation ="):old.index("        check(dict(cfg,")],
          '        base_generation = cfg["generation"]\n')
     discovery_order(checkout)
+
+
+def fixed_writer(checkout, mode):
+    reuse_writer(checkout,proposal(mode),ASSIGNMENT_PARENT,'assignment')
+
+
+def extracted(checkout, mode):
+    """Reuse SaT only on H. Use the same assignment order in both arms."""
+    gen = checkout/"generation"
+    pair = extract_proposal(mode)
+    if mode=="task-extract":
+        reuse_writer(checkout,pair,TASK,"extract_plan")
+    else:
+        plain(checkout,"plain-rewrite")
+        save(checkout/"prompts/pair.json",pair)
+        defaults = gen/"defaults.json"
+        # Mirror V44's explicit author effort in the manifest too.
+        save(defaults,dict(read(defaults),article_reasoning_effort="low"))
+        edit(gen/"protocol.py", '        body["max_completion_tokens"] = config["article_max_completion_tokens"]',
+             '        if config["article_reasoning_effort"] != config["reasoning_effort"]:\n'
+             '            raise ValueError("Mismatched author reasoning")\n'
+             '        body["max_completion_tokens"] = config["article_max_completion_tokens"]')
+        edit(gen/"runner.py", "The entire source is the one and only model input.",
+             "Supply extracted material without a prior model request.")
+        cache = gen/"study_sources.py"
+        edit(cache,'"iter002-continuation60-v1"','"'+ASSIGNMENT_PARENT+'"')
+        edit(cache,'"iter034b-commission60-v1"','"'+TASK+'"')
+        edit(cache,'    # Some first-pass records may already have been copied from the original strict arm.\n'
+             '    # There is no shared checkpoint between that arm and the independent V2 control.\n','')
+        discovery_order(checkout)
+    render = gen/"study_render.py"
+    edit(render, '    body = form["text"].format(text=material, words=len(source["text"].split()))',
+         '    if stage=="article":\n'
+         '        from .passages import assemble\n'
+         '        material = assemble(form,source,summary)\n'
+         '    body = form["text"].format(text=material, words=len(source["text"].split()))')
+    edit(render, '    payload = request(snap["config"], pair["article"], "article", dict(source, text=text))',
+         '    from .passages import archived_spans\n'
+         '    payload = request(snap["config"], pair["article"], "article",\n'
+         '                      dict(source,text=text,_verified_spans=archived_spans(parent,text)))')
 
 
 def prospective(checkout, mode):
@@ -375,6 +417,8 @@ def materialize(root, mode, indexed):
         prospective(dst, mode)
     elif mode in FIXED:
         fixed_writer(dst, mode)
+    elif mode in EXTRACT:
+        extracted(dst,mode)
     elif mode in NIGHT:
         night(dst, mode)
     elif mode in SPECIALIST:
@@ -395,17 +439,17 @@ def materialize(root, mode, indexed):
         live(dst, mode)
     if indexed:
         fast_dictionary(dst)
-    # Only tracked code and a single source module are allowed in the local implementation commit.
+    # Only tracked code and explicit source modules are allowed in the local implementation commit.
     subprocess.run(["git", "add", "-u", "--", "generation", "transforms", "prompts", "pipeline"],
                    cwd=dst, check=True)
     name = "study_frozen.py" if mode in ("frozen", "replication-control") else "study_render.py"
     subprocess.run(["git", "add", "--", "generation/" + name], cwd=dst, check=True)
     if (dst/"generation/study_screening.py").is_file():
         subprocess.run(["git", "add", "--", "generation/study_screening.py"], cwd=dst, check=True)
-    if mode in FIXED or mode in SPECIALIST or mode in NIGHT or mode in (
+    if mode=="task-extract" or mode in FIXED or mode in SPECIALIST or mode in NIGHT or mode in (
             'continuation', 'author-max', 'wide-max', 'wide-low', 'plain-max', 'plain-low'):
         subprocess.run(["git", "add", "--", "generation/study_inherit.py"], cwd=dst, check=True)
-    if mode in SPECIALIST or mode in NIGHT or mode.startswith("plain-") or mode == 'evidence':
+    if mode=="extract-only" or mode in SPECIALIST or mode in NIGHT or mode.startswith("plain-") or mode == 'evidence':
         subprocess.run(["git", "add", "--", "generation/study_sources.py"], cwd=dst, check=True)
     # This private derivative has the same owner as its pinned source revision.
     owner = subprocess.check_output(
