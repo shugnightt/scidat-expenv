@@ -43,3 +43,16 @@ cd "$SRC"
 Use `assessment --whole-only` and `paired_grid --formats whole` for early checked whole results. Finish the segment step under the same plan. In all four arms use the same parent IDs for the joint analysis with study name `grid-four41-v1` and arm order V37b, V40, V39, V41. Store the frozen results on the server.
 
 The initial V40 checkout (suffix v1) failed to import during preflight before production. It is reserved. The v2 checkout delays importing the verification module until the first actual lookup. The scientific condition and assigned roster remain unchanged.
+
+## Additional appraisal fixed before requesting reader judgements
+
+Use `writer-review-40-41-v1` after both whole releases and the writer audits. The control evidence comes from `cross-order-37b-39-v1` and `vote-sensitivity-v1`, including all structurally incomplete decisions and all original attempts. Rate every submitted new G with its H in both orientations using the original bilingual reader. The 119 available pairs require 238 readings. No rerolls for a short response, lost quotation, disagreement or negative decision. Retain all 60 assigned sources in the bounds on the effect. Each parent has two binary votes, not two independent observations.
+
+Report the two within-brief changes in the numbers of parents with 0, 1 or 2 supporting votes. Check the same topic, combined topic and task, and a one-sided or bilateral flag for new observations in G. The last is a warning, not a proof of fabrication. Keep strict evidence with both contiguous 5–18 word quotations as the primary rubric. Also report literal anchors without length checks, parsed records, and a separate sensitivity based on the three categorical judgements alone. Preserve missing data at each level. The same model family wrote the documents. This appraisal cannot substitute for independent human assessment.
+
+```sh
+"$PY" -B -m unittest discover -s tests -p test_writer_review.py
+"$PY" -B -m research_protocol.writer_review "$ROOT" verify
+"$PY" -B -u -m research_protocol.writer_review "$ROOT" read
+"$PY" -B -m research_protocol.writer_review "$ROOT" report
+```
