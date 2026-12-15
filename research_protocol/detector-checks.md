@@ -27,3 +27,21 @@ export USE_TF=0 USE_FLAX=0
 "$PY" -B -u -m research_protocol.typography_effect "$ROOT"
 "$PY" -B -m research_protocol.typography_effect "$ROOT" --report-only
 ```
+
+## Retrain with the same two dash substitutions
+
+Study `dash-fit-314-v1`, fixed before fitting. Exploratory, motivated by the sensitivity of existing classifiers on previously observed tests. No independent external confirmation is claimed. The training arm changes only the deterministic input representation in both classes in training and validation. Map U+2013 and U+2014 to U+002D. No spacing change. Leave the original data, generation, official scores and existing fits untouched. Verify the [cross-source audit](cross-source.md) first. Use the measured 314 split, both original generation conditions, sample order and both paired seeds. Use the same pretrained state, tokenizer, first 510 tokens for training, five epochs (640 successful updates), settings, prefix validation AUROC and earliest tie rule. Retain the validation threshold as a diagnostic only. Register raw and derived SHA-256 separately and detect collisions.
+
+After all four fits, compare four cells on LLMTrace RU and EN and both 29-pair internal tests. Index each cell by training representation and inference representation in that order. Use 0 for original, 1 for mapped. The 00 and 01 predictions come from the verified original trials and fixed-weight sensitivity study. Score the same complete texts again with the newly trained models for 10 and 11. Reuse an identical token sequence under the same weights only after a regrouping check. The primary comparison is 11 minus 00, the joint effect of applying the same rule throughout the pipeline. Report 11 minus 01 and 10 minus 00 to separate fitting from inference effects. Report flips at zero in 11 vs 10 and 01 vs 00 for sensitivity. AUROC and Macro-F1 at zero are the paired primary outcomes on both LLMTrace languages. Use equal means across the two seeds and the same 5000 topic resamples as before, with central 95% descriptive intervals and 99.375% Bonferroni intervals for eight differences (2 languages × 2 measures × 2 training corpora). Also report FPR and FNR, raw seed results and internal checks. No threshold, character set or model selection on test scores. Additional 11 registered tests for 11 versus 00 are descriptive. No tuning on this comparison. Consistently lower susceptibility with no important transfer loss supports further testing of symmetric preprocessing. Lower susceptibility alone is insufficient. Neither result identifies the contribution of the original text extractor.
+
+```sh
+export USE_TF=0 USE_FLAX=0
+"$PY" -B -m unittest discover -s tests -p test_dash_fit.py
+for seed in 20261212087 20261212088; do
+    for arm in v2 v38; do
+        "$PY" -B -u -m research_protocol.dash_fit "$ROOT" "$arm" "$seed"
+    done
+done
+```
+
+The optional flag `--check` seals the fit design without starting training. Completed trials are verified on re-entry. Keep unfinished weight or learning-curve files for separate investigation.
