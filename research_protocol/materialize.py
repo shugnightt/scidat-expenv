@@ -7,6 +7,7 @@ import subprocess
 import sys
 
 from pipeline.io import filehash, read, save
+from .assignment import FIXED, PARENT as ASSIGNMENT_PARENT, proposal
 from .replication import FRESH, CONTROL, PILOT
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -22,6 +23,7 @@ PROSPECTIVE = {
     "discovery-task": ("iter044-task120-v1", "fresh120-discovery-v1", "task_only.json"),
 }
 ARMS = {
+    **{mode: spec[0] for mode, spec in FIXED.items()},
     **{mode: spec[0] for mode, spec in PROSPECTIVE.items()},
     'specialist-request': 'iter040-specialist-request60-v2',
     'specialist-evidence': 'iter041-specialist-evidence60-v1',
@@ -299,6 +301,21 @@ def night(checkout, mode):
          '                        with (nullcontext() if args.synthetic else slot(workspace)), span("pipeline.measure"):')
 
 
+def fixed_writer(checkout, mode):
+    """Keep the original brief, roster, scheduler and measurement parent."""
+    wide(checkout, "wide-low", inherit=True)
+    save(checkout/"prompts/pair.json", proposal(mode))
+    inherited = checkout/"generation/study_inherit.py"
+    edit(inherited, 'STRICT = "iter034-commission60-v1"',
+         'from research_protocol.assignment import valid_writer\n\nSTRICT = "'+ASSIGNMENT_PARENT+'"')
+    edit(inherited, "              and current['pair']['article'] == snap['pair']['article']",
+         "              and valid_writer(current['pair'], snap['pair'])")
+    old = inherited.read_text(encoding="utf-8")
+    edit(inherited, old[old.index("        base_generation ="):old.index("        check(dict(cfg,")],
+         '        base_generation = cfg["generation"]\n')
+    discovery_order(checkout)
+
+
 def prospective(checkout, mode):
     """New authors and briefs. No reuse of an old summary, response or H measurement."""
     plain(checkout, 'plain-low', inherit=False)
@@ -317,6 +334,10 @@ def prospective(checkout, mode):
                     hypothesis=hypothesis,
                     delta="Fresh production. Keep V38 writer messages, deadlines and reasoning. "
                           "Order initial requests by a fixed digest of source ID."))
+    discovery_order(checkout)
+
+
+def discovery_order(checkout):
     # The frozen input list is sorted by language and length block. Break that dependence
     # for the first requests, but return the release rows in the original order as usual.
     runner = checkout / "generation/runner.py"
@@ -342,6 +363,8 @@ def materialize(root, mode, indexed):
         offline(dst)
     elif mode in PROSPECTIVE:
         prospective(dst, mode)
+    elif mode in FIXED:
+        fixed_writer(dst, mode)
     elif mode in NIGHT:
         night(dst, mode)
     elif mode in SPECIALIST:
@@ -367,7 +390,7 @@ def materialize(root, mode, indexed):
                    cwd=dst, check=True)
     name = "study_frozen.py" if mode in ("frozen", "replication-control") else "study_render.py"
     subprocess.run(["git", "add", "--", "generation/" + name], cwd=dst, check=True)
-    if mode in SPECIALIST or mode in NIGHT or mode in (
+    if mode in FIXED or mode in SPECIALIST or mode in NIGHT or mode in (
             'continuation', 'author-max', 'wide-max', 'wide-low', 'plain-max', 'plain-low'):
         subprocess.run(["git", "add", "--", "generation/study_inherit.py"], cwd=dst, check=True)
     if mode in SPECIALIST or mode in NIGHT or mode.startswith("plain-") or mode == 'evidence':

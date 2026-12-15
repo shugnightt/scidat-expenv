@@ -8,6 +8,9 @@ def validate_pair(pair):
     stages = ("summary", "article") if pair["mode"] == "commission" else ("article",)
     if ("summary" in pair) != ("summary" in stages):
         raise ValueError("Wrong number of stages")
+    hint = pair.get("word_hint", True)
+    if type(hint) is not bool or not hint and pair["mode"] != "commission":
+        raise ValueError("Invalid word hint policy")
     for stage in stages:
         block = pair[stage]
         if set(block) != {"ru", "en"}:
@@ -21,7 +24,7 @@ def validate_pair(pair):
                     if spec or conv:
                         raise ValueError("Unexpected formatting")
                     fields.append(key)
-            if sorted(fields) != (["text", "words"] if stage == "article" else ["text"]):
+            if sorted(fields) != (["text", "words"] if stage == "article" and hint else ["text"]):
                 raise ValueError("Wrong placeholders")
 
 
