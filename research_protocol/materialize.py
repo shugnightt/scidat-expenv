@@ -10,7 +10,7 @@ from pipeline.io import filehash, read, save
 from .assignment import FIXED, PARENT as ASSIGNMENT_PARENT, proposal
 from .extract_plan import EXTRACT, TASK, proposal as extract_proposal
 from .stage_design import DESIGN, proposal as stage_proposal
-from . import edition, serial
+from . import edition, serial, workshop
 from .replication import FRESH, CONTROL, PILOT
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -30,6 +30,7 @@ REFRESHED = {
     "refresh-colleague": ("iter052-colleague240-v1", "refresh240-development-v1", "colleague.json"),
 }
 ARMS = {
+    **workshop.ARMS,
     edition.MODE: edition.NAME,
     serial.MODE: serial.NAME,
     **{mode: spec[0] for mode, spec in DESIGN.items()},
@@ -350,6 +351,25 @@ def editing(checkout):
          "    from .study_render import stamp\n    stamp(out)\n    return index\n")
 
 
+def workshop_arm(checkout, mode):
+    pair = workshop.proposal(mode)
+    gen = checkout/"generation"
+    if mode==workshop.EXAMPLE:
+        reuse_writer(checkout,pair,workshop.PARENT,"workshop")
+    else:
+        plain(checkout,"plain-low",inherit=False)
+        isolate_screening(checkout)
+        save(checkout/"prompts/pair.json",pair)
+        discovery_order(checkout)
+    shutil.copyfile(MODULE/"workshop_render.py",gen/"study_render.py")
+    edit(gen/"runner.py",'"fresh600-v1"','"refresh240-v1"')
+    edit(gen/"runner.py","    return Session(sources, output_dir, config, frozen, transport, progress).run()",
+         '''    if not synthetic:
+        from .study_render import stamp
+        stamp(output_dir,frozen["pair"])
+    return Session(sources, output_dir, config, frozen, transport, progress).run()''')
+
+
 def serial_writing(checkout):
     """Use the same scheduler, production lock, journal and inherited brief for both turns."""
     reuse_writer(checkout,serial.proposal(),ASSIGNMENT_PARENT,"serial")
@@ -484,6 +504,8 @@ def materialize(root, mode, indexed):
         raise ValueError("Checkout drift")
     if mode in ("frozen", "replication-control"):
         offline(dst)
+    elif mode in workshop.ARMS:
+        workshop_arm(dst,mode)
     elif mode==edition.MODE:
         editing(dst)
     elif mode==serial.MODE:
@@ -523,7 +545,7 @@ def materialize(root, mode, indexed):
     subprocess.run(["git", "add", "--", "generation/" + name], cwd=dst, check=True)
     if (dst/"generation/study_screening.py").is_file():
         subprocess.run(["git", "add", "--", "generation/study_screening.py"], cwd=dst, check=True)
-    if (mode in DESIGN and DESIGN[mode][3]) or mode in ("task-extract",edition.MODE,serial.MODE) or mode in FIXED or mode in SPECIALIST or mode in NIGHT or mode in (
+    if mode==workshop.EXAMPLE or (mode in DESIGN and DESIGN[mode][3]) or mode in ("task-extract",edition.MODE,serial.MODE) or mode in FIXED or mode in SPECIALIST or mode in NIGHT or mode in (
             'continuation', 'author-max', 'wide-max', 'wide-low', 'plain-max', 'plain-low'):
         subprocess.run(["git", "add", "--", "generation/study_inherit.py"], cwd=dst, check=True)
     if mode=="extract-only" or mode in SPECIALIST or mode in NIGHT or mode.startswith("plain-") or mode == 'evidence':
