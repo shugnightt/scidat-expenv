@@ -8,20 +8,23 @@ from generation.protocol import PAIR_PATH, request, settings, validate_pair
 from generation.records import digest, load, read_record
 from pipeline.io import filehash, hexdigest, read, save
 from pipeline.iteration import generate, sources_from
-from research_protocol.materialize import ARMS, NIGHT, SPECIALIST
+from research_protocol.materialize import ARMS, NIGHT, SPECIALIST, PROSPECTIVE
 from research_protocol.panel import PANEL, PARENT, ensure
 from research_protocol.replication import STUDY, PILOT, FRESH
 
 
 def check(root, mode):
     dataset = STUDY if mode in ('replication','replication-control') or mode.endswith('-large') else PANEL
+    if mode in PROSPECTIVE:
+        dataset = PROSPECTIVE[mode][1]
     panel = root / 'datasets' / dataset
     panel_meta = read(root / "checks" / (dataset + ".json"))
     ensure(panel_meta['manifest_sha256'] == filehash(panel / "manifest.json"), "Panel changed")
     _, sources = sources_from(panel)
     pair, cfg = load(PAIR_PATH), settings({})
     validate_pair(pair)
-    wide = mode in SPECIALIST or mode in NIGHT or mode.startswith(('wide-', 'plain-')) or mode in ('replication','evidence')
+    wide = (mode in PROSPECTIVE or mode in SPECIALIST or mode in NIGHT
+            or mode.startswith(('wide-', 'plain-')) or mode in ('replication','evidence'))
     budget = 65536 if wide else 32768
     deadline = 7200 if wide else 3600
     ensure(cfg["concurrency"] == 20 and cfg["seed"] == 42 and cfg["article_max_completion_tokens"] == budget
@@ -42,6 +45,9 @@ def check(root, mode):
             info.update(frozen=len(rows), calls=0)
         else:
             commission = not mode.endswith('rewrite')
+            if mode in PROSPECTIVE:
+                from research_protocol.prospective import verify_design
+                info.update(verify_design(root, mode, sources, cfg, pair, panel_meta))
             if mode in SPECIALIST:
                 from research_protocol.writer_trial import verify_parent
                 info.update(verify_parent(root, mode, sources, pair, cfg, info["panel_sha256"]))
@@ -98,7 +104,7 @@ def check(root, mode):
                            {k:last[k] for k in keys.intersection(last)} == NIGHT[mode], 'Sampler leaked')
                 form = pair["article"][source["lang"]]
                 user = last["messages"][-1]["content"]
-                if mode in SPECIALIST or mode in NIGHT or mode.startswith("plain-") or mode in ('replication','evidence'):
+                if mode in PROSPECTIVE or mode in SPECIALIST or mode in NIGHT or mode.startswith("plain-") or mode in ('replication','evidence'):
                     note = read(Path(__file__).with_name("delivery.json"))[source['lang']]
                     ensure(user.endswith(note if commission else note + "\n\n---\n" + source['text']),
                            "Missing delivery instruction")

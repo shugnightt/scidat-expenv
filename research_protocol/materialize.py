@@ -15,7 +15,12 @@ NIGHT = {'night-a': {}, 'night-t70': {'temperature': 0.70}, 'night-p85': {'top_p
          'night-t115': {'temperature': 1.15}, 'night-b': {}, 'night-p85-large': {'top_p': 0.85},
          'night-repeat-large': {}}
 SPECIALIST = {"specialist-request": PILOT, "specialist-evidence": "iter039-evidence60-v1"}
+PROSPECTIVE = {
+    # Mode -> run, panel, first-stage template (None means V38).
+    "discovery-base": ("iter042-plain120-v1", "fresh120-discovery-v1", None),
+}
 ARMS = {
+    **{mode: spec[0] for mode, spec in PROSPECTIVE.items()},
     'specialist-request': 'iter040-specialist-request60-v2',
     'specialist-evidence': 'iter041-specialist-evidence60-v1',
     **{k: 'night14-' + k[6:] + ('-260-v1' if k.endswith('large') else '-60-v1') for k in NIGHT},
@@ -292,6 +297,28 @@ def night(checkout, mode):
          '                        with (nullcontext() if args.synthetic else slot(workspace)), span("pipeline.measure"):')
 
 
+def prospective(checkout, mode):
+    """New authors and briefs. No reuse of an old summary, response or H measurement."""
+    plain(checkout, 'plain-low', inherit=False)
+    name, panel, first = PROSPECTIVE[mode]
+    path = checkout / "prompts/pair.json"
+    pair = read(path)
+    if first is not None:
+        pair["summary"] = read(MODULE / first)
+    save(path, dict(pair, id="scidat-" + name, panel=panel, first_stage=first or "commission.json",
+                    hypothesis="Evaluate a self-contained writing assignment on unseen source groups.",
+                    delta="Fresh production. Keep V38 writer messages, deadlines and reasoning. "
+                          "Order initial requests by a fixed digest of source ID."))
+    # The frozen input list is sorted by language and length block. Break that dependence
+    # for the first requests, but return the release rows in the original order as usual.
+    runner = checkout / "generation/runner.py"
+    edit(runner, '            for sid, source in self.sources.items():',
+         '''            for sid in sorted(self.sources, key=lambda x:digest(["fresh600-v1", x])):
+                source = self.sources[sid]''')
+    edit(runner, '        return list(self.rows.values())',
+         '        return [self.rows[sid] for sid in self.sources]')
+
+
 def materialize(root, mode, indexed):
     dst = root / 'code' / ARMS[mode]
     if dst.exists() or dst.resolve().is_relative_to(ROOT):
@@ -305,6 +332,8 @@ def materialize(root, mode, indexed):
         raise ValueError("Checkout drift")
     if mode in ("frozen", "replication-control"):
         offline(dst)
+    elif mode in PROSPECTIVE:
+        prospective(dst, mode)
     elif mode in NIGHT:
         night(dst, mode)
     elif mode in SPECIALIST:
