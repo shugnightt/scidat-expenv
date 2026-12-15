@@ -8,7 +8,7 @@ import statistics
 from generation.records import digest
 from pipeline.io import filehash, hexdigest, lock, read, safe_parts
 from .assignment import PARENT
-from .extract_audit import audit, ID as AUDIT
+from .extract_cache import audit, ID as AUDIT
 from .extract_plan import TASK, EXTRACT
 from .independence import delta, matches, read_arm
 from .replication import ensure, seal
@@ -145,7 +145,7 @@ def compute(root,controls):
     result = dict(arms=records,inputs=inputs,addresses=digest(chosen),scopes={},
                   code=filehash(Path(__file__)),policy=filehash(Path(__file__).with_suffix(".md")),
                   helpers={f:filehash(Path(__file__).with_name(f+".py")) for f in
-                           ("writing","independence","extract_audit")})
+                           ("writing","independence","extract_audit","extract_cache","extract_anchor")})
     for lang in ("ALL","ru","en"):
         summary = result["scopes"][lang] = dict(arms={},paired={})
         for name,data in records.items():
