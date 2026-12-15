@@ -23,7 +23,12 @@ PROSPECTIVE = {
     "discovery-materials": ("iter043-materials120-v1", "fresh120-discovery-v1", "materials.json"),
     "discovery-task": ("iter044-task120-v1", "fresh120-discovery-v1", "task_only.json"),
 }
+REFRESHED = {
+    "refresh-base": ("iter051-plain240-v1", "refresh240-development-v1", None),
+    "refresh-colleague": ("iter052-colleague240-v1", "refresh240-development-v1", "colleague.json"),
+}
 ARMS = {
+    **{mode: spec[0] for mode, spec in REFRESHED.items()},
     **EXTRACT,
     **{mode: spec[0] for mode, spec in FIXED.items()},
     **{mode: spec[0] for mode, spec in PROSPECTIVE.items()},
@@ -371,7 +376,7 @@ def extracted(checkout, mode):
 def prospective(checkout, mode):
     """New authors and briefs. No reuse of an old summary, response or H measurement."""
     plain(checkout, 'plain-low', inherit=False)
-    name, panel, first = PROSPECTIVE[mode]
+    name, panel, first = (REFRESHED if mode in REFRESHED else PROSPECTIVE)[mode]
     path = checkout / "prompts/pair.json"
     pair = read(path)
     if first is not None:
@@ -380,6 +385,8 @@ def prospective(checkout, mode):
         None: "Evaluate a self-contained writing assignment on unseen source groups.",
         "materials.json": "A task with linked working notes can retain the concrete subject and task "
                           "while supporting independent exposition.",
+        "colleague.json": "A concise handover including evidenced writing conventions can improve topic and "
+                          "register coverage without giving the author the original prose.",
         "task_only.json": "Test whether the specific task and audience alone suffice without working notes.",
     }[first]
     save(path, dict(pair, id="scidat-" + name, panel=panel, first_stage=first or "commission.json",
@@ -387,6 +394,8 @@ def prospective(checkout, mode):
                     delta="Fresh production. Keep V38 writer messages, deadlines and reasoning. "
                           "Order initial requests by a fixed digest of source ID."))
     discovery_order(checkout)
+    if mode in REFRESHED:
+        edit(checkout/"generation/runner.py", '"fresh600-v1"', '"refresh240-v1"')
 
 
 def discovery_order(checkout):
@@ -413,7 +422,7 @@ def materialize(root, mode, indexed):
         raise ValueError("Checkout drift")
     if mode in ("frozen", "replication-control"):
         offline(dst)
-    elif mode in PROSPECTIVE:
+    elif mode in PROSPECTIVE or mode in REFRESHED:
         prospective(dst, mode)
     elif mode in FIXED:
         fixed_writer(dst, mode)
