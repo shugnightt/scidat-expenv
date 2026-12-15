@@ -1,8 +1,11 @@
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from types import SimpleNamespace
+from unittest.mock import patch
 import unittest
 
 from research_protocol.extract_anchor import BASE, DIRECT, FIRST, INHERIT, methods, provenance
-from research_protocol.segment_extracted import adjusted
+from research_protocol.segment_extracted import adjusted, clean_reader
 
 
 def sample(name, d):
@@ -11,6 +14,25 @@ def sample(name, d):
 
 
 class CacheTest(unittest.TestCase):
+    def test_only_known_runtime(self):
+        with TemporaryDirectory() as tmp, patch("research_protocol.segment_extracted.git") as git:
+            root = Path(tmp)
+            expected = root / "release-validation/.runtime"
+            expected.mkdir(parents=True)
+            path = root / "reader"
+            path.mkdir()
+            link = path / ".runtime"
+            git.return_value = "?? .runtime"
+            self.assertFalse(clean_reader(root, path))
+            link.symlink_to(expected, target_is_directory=True)
+            self.assertTrue(clean_reader(root, path))
+            git.return_value = "?? .runtime\n?? unknown"
+            self.assertFalse(clean_reader(root, path))
+            link.unlink()
+            link.symlink_to(root, target_is_directory=True)
+            git.return_value = "?? .runtime"
+            self.assertFalse(clean_reader(root, path))
+
     def test_receipt(self):
         src = sample(BASE,{})
         record = dict(use_cache=True,differences=[],parents={FIRST:{},BASE:src.lineage},

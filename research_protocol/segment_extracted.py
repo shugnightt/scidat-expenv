@@ -25,6 +25,12 @@ def git(where, *args, **kwargs):
     return subprocess.check_output(["git", *args], cwd=where, text=True, **kwargs).strip()
 
 
+def clean_reader(root, path):
+    runtime = path / ".runtime"
+    return (git(path, "status", "--porcelain") in ("", "?? .runtime") and runtime.is_symlink()
+            and runtime.resolve(strict=True) == (root/"release-validation/.runtime").resolve(strict=True))
+
+
 def build(root, original, path):
     from pipeline.io import filehash, read
     from .replication import seal
@@ -50,7 +56,7 @@ def build(root, original, path):
         git(path, "commit", "-qm", "Read verified V44 human boundaries for V50 segmentation", env=env)
         (path/".runtime").symlink_to((root/"release-validation/.runtime").resolve(strict=True))
     ensure(git(path, "rev-parse", "HEAD^") == code["git_head"] and
-           not git(path,"status","--porcelain") and
+           clean_reader(root, path) and
            set(git(path,"diff","--name-only","HEAD^","HEAD").splitlines()) == {RENDER, EXTRA} and
            (path/RENDER).read_bytes() == adjusted((original/RENDER).read_bytes()) and
            filehash(path/EXTRA) == filehash(source) == read(cert)["resolver"],
