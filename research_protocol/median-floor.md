@@ -30,3 +30,15 @@ For a fixed SciDat sample count how many of the 5,000 already registered scienti
 "$PY" -B -m unittest discover -s tests -p test_median_floor.py
 "$PY" -B -u -m research_protocol.median_floor "$ROOT" replicate-38-v1 edition56-v1
 ```
+## Two-sided extension
+
+Defined after observing the above fixed-panel results, before computing the bound on changing parents. Repeat the inequality for every one of the original 5,000 science comparisons using the authenticated human multiplicities and paired, without-replacement scientific controls. Preserve the exact data, order of draws, membership and strata. Calculate the schedule with prehashed occurrences. Compare each empirical median to its individually stored value and re-derive all hash orders using the public scalar method on draws 1, 2, 2500 and 5000. Check existing aggregate win counts in all arms. A different lower bound is required for every draw.
+
+Allow even a different generated vector per draw and different responses for repeated copies. The relaxation is deliberately more permissive than a real corpus. If the bound matches or exceeds the reference index in a draw, that draw cannot yield any strict joint win by changing G on the fixed parent set. Otherwise the draw is unresolved. The count of unresolved draws is an upper bound, not a predicted win frequency, a population guarantee or a confidence limit. Apply first to the same two studies in both languages and then newly released panels, retaining failures. No changes to the main protocol.
+
+```sh
+"$PY" -B -m unittest discover -s tests -p test_resampled_floor.py
+"$PY" -B -u -m research_protocol.resampled_floor "$ROOT" replicate-38-v1 edition56-v1
+```
+
+Per-draw scores in assessment/resampled-median-floor-58-v1. The mathematical diagnostic is separate from the original paired comparison. Do not select or homogenize human sources to reach a target.
