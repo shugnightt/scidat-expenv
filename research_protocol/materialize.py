@@ -7,14 +7,17 @@ import subprocess
 import sys
 
 from pipeline.io import filehash, read, save
-from .replication import FRESH, CONTROL
+from .replication import FRESH, CONTROL, PILOT
 
 ROOT = Path(__file__).resolve().parents[1]
 MODULE = ROOT / 'research_protocol'
 NIGHT = {'night-a': {}, 'night-t70': {'temperature': 0.70}, 'night-p85': {'top_p': 0.85},
          'night-t115': {'temperature': 1.15}, 'night-b': {}, 'night-p85-large': {'top_p': 0.85},
          'night-repeat-large': {}}
+SPECIALIST = {"specialist-request": PILOT, "specialist-evidence": "iter039-evidence60-v1"}
 ARMS = {
+    'specialist-request': 'iter040-specialist-request60-v1',
+    'specialist-evidence': 'iter041-specialist-evidence60-v1',
     **{k: 'night14-' + k[6:] + ('-260-v1' if k.endswith('large') else '-60-v1') for k in NIGHT},
     'evidence': 'iter039-evidence60-v1',
     'replication': FRESH,
@@ -223,6 +226,38 @@ def evidence(checkout):
          'synthetic=args.synthetic, previous=verified_previous(result, parent, args.synthetic))')
 
 
+def specialist(checkout, mode):
+    """One writer-system change on each of two already completed sets of briefs."""
+    plain(checkout, 'plain-low')
+    gen = checkout / "generation"
+    path = checkout / "prompts/pair.json"
+    pair = read(path)
+    if mode == "specialist-evidence":
+        pair["summary"] = read(MODULE / "evidence.json")
+    systems = read(MODULE / "specialist.json")
+    for lang in ("ru", "en"):
+        pair["article"][lang]["system"] = systems[lang]
+    pair.update(id="scidat-" + ARMS[mode], parent_writer=SPECIALIST[mode],
+                hypothesis="A situated specialist can develop evidence without switching to generic advice.",
+                delta="Keep the actual brief and writer user message. Change the writer system message only.",
+                rationale="Compare within each frozen brief family before comparing across families.")
+    save(path, pair)
+    # Each parent of a first-stage response must be the original producing checkout.
+    # The V37b pilot inherited its first stage from V34 with a smaller writer cap.
+    inherited = gen / 'study_inherit.py'
+    shutil.copyfile(MODULE/'inherit.py', inherited)
+    edit(inherited, "              and current['pair']['article'] == snap['pair']['article']",
+         "              and valid_writer(current['pair'], snap['pair'])")
+    edit(inherited, 'from functools import lru_cache',
+         'from functools import lru_cache\nfrom research_protocol.writer_trial import valid_writer')
+    if mode == "specialist-evidence":
+        edit(inherited, 'STRICT = "iter034-commission60-v1"', 'STRICT = "'+SPECIALIST[mode]+'"')
+        old = inherited.read_text(encoding="utf-8")
+        # Unlike V34, V39 uses exactly the current budgets and writer effort.
+        edit(inherited, old[old.index("        base_generation ="):old.index("        check(dict(cfg,")],
+             '        base_generation = cfg["generation"]\n')
+
+
 def night(checkout, mode):
     """Same first-stage replies, same writer, one optional extra field in the writer request."""
     plain(checkout, 'plain-low')
@@ -272,6 +307,8 @@ def materialize(root, mode, indexed):
         offline(dst)
     elif mode in NIGHT:
         night(dst, mode)
+    elif mode in SPECIALIST:
+        specialist(dst, mode)
     elif mode == 'evidence':
         evidence(dst)
     elif mode == 'replication':
@@ -293,9 +330,10 @@ def materialize(root, mode, indexed):
                    cwd=dst, check=True)
     name = "study_frozen.py" if mode in ("frozen", "replication-control") else "study_render.py"
     subprocess.run(["git", "add", "--", "generation/" + name], cwd=dst, check=True)
-    if mode in NIGHT or mode in ('continuation', 'author-max', 'wide-max', 'wide-low', 'plain-max', 'plain-low'):
+    if mode in SPECIALIST or mode in NIGHT or mode in (
+            'continuation', 'author-max', 'wide-max', 'wide-low', 'plain-max', 'plain-low'):
         subprocess.run(["git", "add", "--", "generation/study_inherit.py"], cwd=dst, check=True)
-    if mode in NIGHT or mode.startswith("plain-") or mode == 'evidence':
+    if mode in SPECIALIST or mode in NIGHT or mode.startswith("plain-") or mode == 'evidence':
         subprocess.run(["git", "add", "--", "generation/study_sources.py"], cwd=dst, check=True)
     # This private derivative has the same owner as its pinned source revision.
     owner = subprocess.check_output(

@@ -8,7 +8,7 @@ from generation.protocol import PAIR_PATH, request, settings, validate_pair
 from generation.records import digest, load, read_record
 from pipeline.io import filehash, hexdigest, read, save
 from pipeline.iteration import generate, sources_from
-from research_protocol.materialize import ARMS, NIGHT
+from research_protocol.materialize import ARMS, NIGHT, SPECIALIST
 from research_protocol.panel import PANEL, PARENT, ensure
 from research_protocol.replication import STUDY, PILOT, FRESH
 
@@ -21,7 +21,7 @@ def check(root, mode):
     _, sources = sources_from(panel)
     pair, cfg = load(PAIR_PATH), settings({})
     validate_pair(pair)
-    wide = mode in NIGHT or mode.startswith(('wide-', 'plain-')) or mode in ('replication','evidence')
+    wide = mode in SPECIALIST or mode in NIGHT or mode.startswith(('wide-', 'plain-')) or mode in ('replication','evidence')
     budget = 65536 if wide else 32768
     deadline = 7200 if wide else 3600
     ensure(cfg["concurrency"] == 20 and cfg["seed"] == 42 and cfg["article_max_completion_tokens"] == budget
@@ -42,6 +42,9 @@ def check(root, mode):
             info.update(frozen=len(rows), calls=0)
         else:
             commission = not mode.endswith('rewrite')
+            if mode in SPECIALIST:
+                from research_protocol.writer_trial import verify_parent
+                info.update(verify_parent(root, mode, sources, pair, cfg, info["panel_sha256"]))
             if mode in NIGHT:
                 old = root/'lab/runs'/(FRESH if dataset == STUDY else PILOT)/'result'
                 pilot = read_record(old/'generation/snapshot.json')
@@ -95,7 +98,7 @@ def check(root, mode):
                            {k:last[k] for k in keys.intersection(last)} == NIGHT[mode], 'Sampler leaked')
                 form = pair["article"][source["lang"]]
                 user = last["messages"][-1]["content"]
-                if mode in NIGHT or mode.startswith("plain-") or mode in ('replication','evidence'):
+                if mode in SPECIALIST or mode in NIGHT or mode.startswith("plain-") or mode in ('replication','evidence'):
                     note = read(Path(__file__).with_name("delivery.json"))[source['lang']]
                     ensure(user.endswith(note if commission else note + "\n\n---\n" + source['text']),
                            "Missing delivery instruction")
@@ -129,6 +132,8 @@ def check(root, mode):
             info.update(checked_inputs=len(sources), synthetic_attempts=len(attempts),
                         corrupt_rejected=True, replay=True)
     save(root / "checks" / (ARMS[mode] + "-preflight.json"), info)
+    if "invitations" in info:
+        info = dict(info, invitations=len(info["invitations"]), control_files=digest(info["control_files"]))
     print("verified", info, flush=True)
 
 
