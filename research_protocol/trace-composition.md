@@ -1,0 +1,23 @@
+# LLMTrace under common measurement and observed group composition
+
+This diagnostic starts from a known disagreement between [Table 2 of LLMTrace](https://arxiv.org/html/2509.21269v2#S4) and the two registered selections under our primary protocol. The [project page](https://sweetdream779.github.io/LLMTrace-info/) and [public data release](https://huggingface.co/datasets/iitolstykh/LLMTrace_classification) allow investigation of empirical structure. We do not have evidence of the exact Table 2 input identities, weighting or complete reference implementation. A rediscovered number on a different sample would not replicate that table.
+
+The paper describes mixed generators, domains, word ranges, four large classes of prompt, filtering and removal of Markdown. Only its **classification** release is relevant here. The other release contains mixed authorship. The [published version, sections 3 and 4 and appendix D](https://aclanthology.org/2026.findings-emnlp.1951.pdf) describes the creation, condensation, expansion and revision tasks. Revision starts with an existing machine text. There is no factorial randomization identifying which operation explains the quality scores. Close to zero signed average shift can coexist with different responses in particular domains or even opposite signs of the differences. This motivates an empirical check of heterogeneity and composition before adapting a workflow to long scientific tasks.
+
+## Diagnostic on the two original external selections
+
+The four measured sets each contain 500 documents per class. Retain all of them. Recheck hashes, native labels, topic IDs, per-row claims, observations, published results and completeness against the archive. Keep the two draws separate and report both. They partly overlap. Never lower the official floor or transfer the sampling conclusions to full scientific articles. Preserve the existing comparison and all original scores. The earlier analysis by native type concerned detector ranking.
+
+For each language and draw:
+
+1. Report the unmodified measurement, valid denominators, both directed TTS divergences, W1, signed shift, indexed shuffle and sensitivity of signed shift to the available operator and encoder profiles. Characterize TTS on the fixed overall range within domains and word counts. For individual scenarios and models use all human texts as an explicitly unmatched reference. Single model or small cell estimates are descriptive only.
+2. Decompose the overall signed log ratio into contributions of generated variants. Let H and G denote the arithmetic means of valid responses and s a scenario with mean Gs and mass ps among valid machine responses. The contribution is ps times (H − Gs) times (log H − log G)/(H − G), using the continuous limit when H = G. This identity makes cancellation explicit but cannot identify causes.
+3. For each of all, Create, Delete, Expand and Update, compare raw signed shift with the log ratio after matching the two **distributions** of observed groups to common support. Use native domain alone, words alone, then domain by words. Words are whitespace units, with lower-inclusive cut points 50, 100, 200, 300, 500. These are diagnostic bands, without any claim to reproduce the authors' unspecified binning. Weight each cell by the smaller of its two observed shares among responses, normalized across the common cells. Report the overlap mass, the mass from cells with fewer than five on either side, and gaps before and after standardization. Do not extrapolate into empty cells. This reweighting can remove differences mediated by output length. It describes dependence on composition, not the effect of an instruction.
+4. Conditional uncertainty uses 5000 independent exponential-weight replicates with one weight per native topic and fixed common target weights. Include the same topic weight on both sides when it occurs more than once. Give the 2.5th, 50th and 97.5th percentiles and the number of finite results. Very sparse cells and singleton strata make these conditional intervals optimistic. These are exploratory checks without adjustment for multiple testing. They cannot select thresholds or reweight the primary comparison.
+
+If signs or magnitudes are unstable under standardization and second selection, do not transfer small aggregate values to an individual method. Even agreement requires a new comparison with identical source documents. Use no test document for training, no evaluation outcomes for selecting texts, and no fit against these data.
+
+```sh
+"$PY" -B -m unittest discover -s tests -p test_trace_composition.py
+"$PY" -B -m research_protocol.trace_composition "$ROOT"
+```
