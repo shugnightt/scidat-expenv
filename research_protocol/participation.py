@@ -23,13 +23,13 @@ VERSION = "parent-coverage-v1"
 SIDES = ("human", "generated")
 
 
-def arm(root, name, reference):
+def arm(root, name, reference, reader=documents):
     """Use actual releases, not a reconstruction of segments from character counts."""
     tag = name + "-gt5000-sat-v1"
     directory = root / "lab/exports/segments" / tag
     with open_parent(root / "lab/exports" / (name+".zip")) as parent:
         ensure(parent.run_id == name and not parent.conditions["synthetic"], "Unexpected parent")
-        docs = documents(parent)
+        docs = reader(parent)
         release = verify_release(directory, parent, docs, expected_id=tag)
         manifest = parent.json("input/manifest.json")
         roster = {r["source_id"]:r for r in parent.json("cohort.json")}
@@ -113,14 +113,14 @@ def compare(first, second, weights):
                 uncertainty_segments=bands(weights @ (b-a)))
 
 
-def compute(root, names):
+def compute(root, names, reader=documents):
     chosen, spec = members(root, names)
     refs = spec["arms"]
     ensure(len({v["input"] for v in refs.values()})==1, "Different assigned panels")
     common = {p["source_id"] for p in chosen}
     data, inputs = {}, {}
     for name in names:
-        data[name],inputs[name] = arm(root,name,refs[name])
+        data[name],inputs[name] = arm(root,name,refs[name],reader)
     roster = data[names[0]]
     ensure(all(set(x)==set(roster) for x in data.values()), "Assigned set changed")
     for i in roster:

@@ -12,8 +12,11 @@ With the original workspace set in `SCIDAT_PARENT_WORKSPACE`, run the following 
 "$PY" -B -m research_protocol.assessment "$ROOT" iter049-context120-v1
 "$PY" -B -m research_protocol.extract_cache "$ROOT" extract-only
 "$PY" -B -m research_protocol.segment_extracted "$ROOT" prepare
-"$PY" -B -m research_protocol.segment_extracted "$ROOT" all
+"$PY" -B -c 'from research_protocol.segment_extracted import main; main()' "$ROOT" all
+"$PY" -B -m research_protocol.extract_coverage "$ROOT"
 "$PY" -B -m research_protocol.extract_overlap "$ROOT"
 ```
 
 The optional `--whole-only` for standard assessment or `whole` before `all` for V50 allows whole-document comparisons to proceed independently. Reproduction requires V42 and V44 alongside the new ZIPs, not just the individual derived delivery. The supplementary passage-overlap audit now consumes the corrected receipts under `assessment/extracted-50-cached-v1`.
+
+Use the command shown for the full reading. With `-m`, newly spawned topology workers can resolve the older experiment package that predates the reader. Invoking the same entry point with `-c` preserves the implementation and the existing method receipt. For the coverage audit, the generic two-stage reader would require a summary that the direct run never used. The auxiliary process opens the same archive with its certified direct reader and returns its complete document inventory and lineage to the ordinary audit. Two-stage verification is unchanged.
