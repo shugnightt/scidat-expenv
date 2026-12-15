@@ -68,6 +68,18 @@ class FixedTrial(unittest.TestCase):
                 self.assertIn("and valid_writer(",inherited)
                 self.assertIn('base_generation = cfg["generation"]',inherited)
                 runner = (root/"generation/runner.py").read_text(encoding="utf-8")
+                self.assertIn("from .study_screening import summary_length_screening",runner)
+                self.assertEqual((root/"generation/screening.py").read_bytes(),
+                                 (ROOT/"generation/screening.py").read_bytes())
+                from runpy import run_path
+                from research_protocol.prospective import screen
+                live = run_path(str(root/"generation/study_screening.py"))["summary_length_screening"]
+                h = "source text " * 22
+                for note in ("**Content**: missing profile", "**Содержание:** часть **Профиль:** текст",
+                             "Content: first Profile: overview", "**Content**: " + h):
+                    self.assertEqual(screen(h,note),live(h,note))
+                note = "**Content**: missing profile"
+                self.assertEqual(screen(h,note)["content_upper_bound"],len(note))
                 self.assertIn("reuse(job, self.out)",runner)
                 self.assertIn('digest(["fresh600-v1", x])',runner)
                 step = (root/"pipeline/iteration.py").read_text(encoding="utf-8")

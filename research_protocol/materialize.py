@@ -301,9 +301,19 @@ def night(checkout, mode):
          '                        with (nullcontext() if args.synthetic else slot(workspace)), span("pipeline.measure"):')
 
 
+def isolate_screening(checkout):
+    """The live admission rule includes historical exceptions, as does the independent replay."""
+    gen = checkout/"generation"
+    shutil.copyfile(gen/"screening.py",gen/"study_screening.py")
+    shutil.copyfile(ROOT/"generation/screening.py",gen/"screening.py")
+    edit(gen/"runner.py", "from .screening import summary_length_screening",
+         "from .study_screening import summary_length_screening")
+
+
 def fixed_writer(checkout, mode):
     """Keep the original brief, roster, scheduler and measurement parent."""
     wide(checkout, "wide-low", inherit=True)
+    isolate_screening(checkout)
     save(checkout/"prompts/pair.json", proposal(mode))
     inherited = checkout/"generation/study_inherit.py"
     edit(inherited, 'STRICT = "iter034-commission60-v1"',
@@ -390,6 +400,8 @@ def materialize(root, mode, indexed):
                    cwd=dst, check=True)
     name = "study_frozen.py" if mode in ("frozen", "replication-control") else "study_render.py"
     subprocess.run(["git", "add", "--", "generation/" + name], cwd=dst, check=True)
+    if (dst/"generation/study_screening.py").is_file():
+        subprocess.run(["git", "add", "--", "generation/study_screening.py"], cwd=dst, check=True)
     if mode in FIXED or mode in SPECIALIST or mode in NIGHT or mode in (
             'continuation', 'author-max', 'wide-max', 'wide-low', 'plain-max', 'plain-low'):
         subprocess.run(["git", "add", "--", "generation/study_inherit.py"], cwd=dst, check=True)

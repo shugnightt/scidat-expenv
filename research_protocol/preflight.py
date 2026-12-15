@@ -86,7 +86,7 @@ def check(root, mode):
             ensure(cfg["reasoning_effort"] == "low"
                    and pair["mode"] == ('commission' if commission else 'rewrite'), "Study mode")
             if commission:
-                from generation.screening import summary_length_screening
+                from generation.runner import summary_length_screening
                 for text in ("Content: foo Profile: bar", "**Content**: foo **Profile:** bar",
                              "**Содержание:** тема **Профиль**: форма"):
                     ensure(summary_length_screening("abc " * 18, text)["reason"] is None, "Screening")

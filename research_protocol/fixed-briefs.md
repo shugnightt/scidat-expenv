@@ -16,7 +16,7 @@ Use all 120 V42 assignments including every article before any measurement or se
 | Version | Mode | Approximate word count | Extra instruction | Study ID |
 |---|---|---|---|---|
 | V42 | discovery-base | yes | no | iter042-plain120-v1 |
-| V45 | hint-absent | no | no | iter045-open120-v1 |
+| V45 | hint-absent | no | no | iter045-open120-v2 |
 | V46 | continuity | yes | yes | iter046-linked120-v1 |
 | V47 | open-continuity | no | yes | iter047-open-linked120-v1 |
 | V48 | writer-repeat | yes | no | iter048-author-repeat120-v1 |
@@ -46,7 +46,7 @@ cd "$SRC"
 A preliminary receipt may be generated without `--archives` after the cohort closes. It cannot certify the release. The full audit checks equality with that receipt if present. Verified measurement reuse from V42 is permitted only through the standard checkpoint dependency checks. Compare whole H by all text and metric fields and segment H by text and position as prescribed by the grid study.
 
 ```sh
-set -- iter042-plain120-v1 iter045-open120-v1 iter046-linked120-v1 iter047-open-linked120-v1 iter048-author-repeat120-v1
+set -- iter042-plain120-v1 iter045-open120-v2 iter046-linked120-v1 iter047-open-linked120-v1 iter048-author-repeat120-v1
 "$PY" -B -m research_protocol.independence "$ROOT" independence-fixed48-v1 "$@" --archives
 "$PY" -B -m research_protocol.paired_grid "$ROOT" grid-fixed48-v1 "$@"
 "$PY" -B -m research_protocol.joint_support "$ROOT" fixed48-v1 "$@"
@@ -58,3 +58,7 @@ set -- iter042-plain120-v1 iter045-open120-v1 iter046-linked120-v1 iter047-open-
 All four new arms use [idle60-v1](transport-limits.md), the user-requested execution bound. The original passive preparation job was withdrawn before creating any of their checkouts. Preserve the V42 provider request exactly in V48. The earlier baseline used the original transport. Report the two baselines separately as planned. No writer outcome was examined to choose this change.
 
 After each grid finishes separately, run `python -B -m research_protocol.fixed_effects "$ROOT" whole` and the corresponding `segments` command using the same interpreter. The interaction is the extra reduction from continuity when the hint is absent. Equivalently, it is the extra reduction from hint removal under continuity. Establish joint improvement in a single draw by testing both control contrasts and comparing against the per-draw minimum for each component. The program also independently checks the marginal counts and intervals previously stored for each comparison with V42.
+
+### Preflight repair
+
+The V45 v1 preflight stopped before any production call. The derived screening module had applied label normalization and the compact unlabelled admission exception twice in the independent parent check. The archived V42 screen itself reproduces on all 120. Preserve the failed checkout. V45 v2 and the three unstarted arms keep the live screen under a separate module name, and run the reference reconstruction against the unmodified parser. Check the stored bounds, not just the pass flags. The only change to the registered V45 assignment is its ID.

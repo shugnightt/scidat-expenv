@@ -9,7 +9,7 @@ PARENT = "iter042-plain120-v1"
 PANEL = "fresh120-discovery-v1"
 # Run, report source word count to the writer, add referential continuity instruction.
 FIXED = {
-    "hint-absent": ("iter045-open120-v1", False, False),
+    "hint-absent": ("iter045-open120-v2", False, False),
     "continuity": ("iter046-linked120-v1", True, True),
     "open-continuity": ("iter047-open-linked120-v1", False, True),
     "writer-repeat": ("iter048-author-repeat120-v1", True, False),
