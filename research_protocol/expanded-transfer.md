@@ -26,3 +26,23 @@ Primary contrast is mixed minus brief. Report mixed minus outline and brief minu
 ```
 
 All fits and derived evidence have a separate private folder named paired-transfer-expanded-59-v1. No previous fit is replaced.
+
+## Train and verify
+
+Run all three arms for both registered seeds before adding supplementary tests. Use the same checkout including the registration code throughout. Inputs and outputs are local to the research server.
+
+```sh
+"$PY" -B -m unittest discover -s tests -p 'test_expanded*.py'
+seeds=$("$PY" -B -c 'import json,sys; print(*json.load(open(sys.argv[1]))["seeds"])' "$ROOT/paired-transfer-expanded-59-v1/split.json")
+for pass in fit extra; do
+    for seed in $seeds; do
+        for arm in outline brief mixed; do
+            "$PY" -B -u -m research_protocol.expanded_transfer "$ROOT" "$pass" "$arm" "$seed" || exit 1
+        done
+    done
+    if [ "$pass" = fit ]; then phase=primary; else phase=final; fi
+    "$PY" -B -u -m research_protocol.expanded_outcomes "$ROOT" "$phase" || exit 1
+done
+```
+
+All fits share the detector lock. A completed step is validated by its receipt before reuse. Stop and inspect any partial fit. A failing quality assertion, insufficient space, prolonged insufficient GPU memory or failed provenance prevents continuation. No access to the generation endpoint is needed.
