@@ -11,6 +11,7 @@ from pipeline.iteration import generate, sources_from
 from research_protocol.materialize import ARMS, NIGHT, SPECIALIST, PROSPECTIVE, REFRESHED
 from research_protocol.extract_plan import EXTRACT
 from research_protocol.stage_design import DESIGN, PANEL as REFRESH_PANEL
+from research_protocol import edition
 from research_protocol.assignment import FIXED, PANEL as DISCOVERY
 from research_protocol.panel import PANEL, PARENT, ensure
 from research_protocol.replication import STUDY, PILOT, FRESH
@@ -24,7 +25,7 @@ def input_panel(mode):
         return REFRESHED[mode][1]
     if mode in PROSPECTIVE:
         return PROSPECTIVE[mode][1]
-    if mode in EXTRACT or mode in FIXED:
+    if mode in EXTRACT or mode in FIXED or mode==edition.MODE:
         return DISCOVERY
     return STUDY if mode in ('replication','replication-control') or mode.endswith('-large') else PANEL
 
@@ -37,7 +38,7 @@ def check(root, mode):
     _, sources = sources_from(panel)
     pair, cfg = load(PAIR_PATH), settings({})
     validate_pair(pair)
-    wide = (mode in DESIGN or mode in REFRESHED or mode in EXTRACT or mode in FIXED or mode in PROSPECTIVE or mode in SPECIALIST or mode in NIGHT
+    wide = (mode==edition.MODE or mode in DESIGN or mode in REFRESHED or mode in EXTRACT or mode in FIXED or mode in PROSPECTIVE or mode in SPECIALIST or mode in NIGHT
             or mode.startswith(('wide-', 'plain-')) or mode in ('replication','evidence'))
     budget = 65536 if wide else 32768
     deadline = 7200 if wide else 3600
@@ -59,6 +60,9 @@ def check(root, mode):
             info.update(frozen=len(rows), calls=0)
         else:
             commission = not mode.endswith('rewrite') and mode!='extract-only'
+            if mode==edition.MODE:
+                from research_protocol.edition_audit import verify_design
+                info.update(verify_design(root, sources, cfg, pair, render=True))
             if mode in DESIGN:
                 from research_protocol.stage_trial import preflight
                 info.update(preflight(root, mode, sources, cfg, pair))
@@ -139,7 +143,7 @@ def check(root, mode):
                            {k:last[k] for k in keys.intersection(last)} == NIGHT[mode], 'Sampler leaked')
                 form = pair["article"][source["lang"]]
                 user = last["messages"][-1]["content"]
-                if mode in REFRESHED or mode in EXTRACT or mode in FIXED or mode in PROSPECTIVE or mode in SPECIALIST or mode in NIGHT or mode.startswith("plain-") or mode in ('replication','evidence'):
+                if mode==edition.MODE or mode in REFRESHED or mode in EXTRACT or mode in FIXED or mode in PROSPECTIVE or mode in SPECIALIST or mode in NIGHT or mode.startswith("plain-") or mode in ('replication','evidence'):
                     note = read(Path(__file__).with_name("delivery.json"))[source['lang']]
                     ensure(user.endswith(note if commission or mode in EXTRACT else note + "\n\n---\n" + source['text']),
                            "Missing delivery instruction")

@@ -10,6 +10,7 @@ from pipeline.io import filehash, read, save
 from .assignment import FIXED, PARENT as ASSIGNMENT_PARENT, proposal
 from .extract_plan import EXTRACT, TASK, proposal as extract_proposal
 from .stage_design import DESIGN, proposal as stage_proposal
+from . import edition
 from .replication import FRESH, CONTROL, PILOT
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -29,6 +30,7 @@ REFRESHED = {
     "refresh-colleague": ("iter052-colleague240-v1", "refresh240-development-v1", "colleague.json"),
 }
 ARMS = {
+    edition.MODE: edition.NAME,
     **{mode: spec[0] for mode, spec in DESIGN.items()},
     **{mode: spec[0] for mode, spec in REFRESHED.items()},
     **EXTRACT,
@@ -339,6 +341,14 @@ def fixed_writer(checkout, mode):
     reuse_writer(checkout,proposal(mode),ASSIGNMENT_PARENT,'assignment')
 
 
+def editing(checkout):
+    reuse_writer(checkout,edition.proposal(),ASSIGNMENT_PARENT,"edition")
+    gen = checkout/"generation"
+    shutil.copyfile(MODULE/"draft_render.py",gen/"study_render.py")
+    edit(gen/"study_inherit.py", "    return index\n",
+         "    from .study_render import stamp\n    stamp(out)\n    return index\n")
+
+
 def crossed(checkout, mode):
     """Keep the original message conventions of each stage under common settings."""
     pair = stage_proposal(mode, read(ROOT/"prompts/pair.json"))
@@ -450,6 +460,8 @@ def materialize(root, mode, indexed):
         raise ValueError("Checkout drift")
     if mode in ("frozen", "replication-control"):
         offline(dst)
+    elif mode==edition.MODE:
+        editing(dst)
     elif mode in DESIGN:
         crossed(dst, mode)
     elif mode in PROSPECTIVE or mode in REFRESHED:
@@ -485,7 +497,7 @@ def materialize(root, mode, indexed):
     subprocess.run(["git", "add", "--", "generation/" + name], cwd=dst, check=True)
     if (dst/"generation/study_screening.py").is_file():
         subprocess.run(["git", "add", "--", "generation/study_screening.py"], cwd=dst, check=True)
-    if (mode in DESIGN and DESIGN[mode][3]) or mode=="task-extract" or mode in FIXED or mode in SPECIALIST or mode in NIGHT or mode in (
+    if (mode in DESIGN and DESIGN[mode][3]) or mode in ("task-extract",edition.MODE) or mode in FIXED or mode in SPECIALIST or mode in NIGHT or mode in (
             'continuation', 'author-max', 'wide-max', 'wide-low', 'plain-max', 'plain-low'):
         subprocess.run(["git", "add", "--", "generation/study_inherit.py"], cwd=dst, check=True)
     if mode=="extract-only" or mode in SPECIALIST or mode in NIGHT or mode.startswith("plain-") or mode == 'evidence':
