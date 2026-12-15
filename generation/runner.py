@@ -18,6 +18,7 @@ from pipeline.profiling import span
 from .protocol import MODULE, PAIR_PATH, request, settings, source_inventory, validate_pair
 from .records import digest, load, read_record, save, utc, write_record
 from .screening import summary_length_screening
+from .limits import effective, retry_delay
 from .transport import Redup, RequestFailure, Synthetic, consume
 
 
@@ -159,6 +160,7 @@ class Session:
         self.stop = threading.Event()
         self.counters = Counters()
         self.queue = []
+        self.retries = []
         self.peak_queued_stages = 0
         self.serial = itertools.count()
         self.active = {}
@@ -171,8 +173,23 @@ class Session:
     def enqueue(self, job, delay=0):
         job.queued_at = time.monotonic()
         job.retry_delay = delay
-        heapq.heappush(self.queue, (job.queued_at + delay, next(self.serial), job))
-        self.peak_queued_stages = max(self.peak_queued_stages, len(self.queue))
+        queue = self.retries if job.tries else self.queue
+        heapq.heappush(queue, (job.queued_at + delay, next(self.serial), job))
+        self.peak_queued_stages = max(self.peak_queued_stages, self.queued())
+
+    def queued(self):
+        return len(self.queue) + len(self.retries)
+
+    def ready(self, now):
+        """Keep a failed attempt's slot until its eligible retry. No head-of-line blocking."""
+        if len(self.active) >= self.config["concurrency"]:
+            return None
+        if self.retries and self.retries[0][0] <= now:
+            return heapq.heappop(self.retries)[2]
+        if (len(self.active) + len(self.retries) < self.config["concurrency"]
+                and self.queue and self.queue[0][0] <= now):
+            return heapq.heappop(self.queue)[2]
+        return None
 
     def stage(self, sid, stage):
         source = self.sources[sid]
@@ -218,11 +235,11 @@ class Session:
         record = {"session_id": self.id, "started_at": self.start, "updated_at": utc(),
                   "elapsed_seconds": time.monotonic() - self.clock, "status": status, "error": error,
                   "documents_done": self.done, "documents_total": len(self.sources),
-                  "queued_stages": len(self.queue), "peak_queued_stages": self.peak_queued_stages, **counts, "python": platform.python_version(),
-                  "tls": ssl.OPENSSL_VERSION}
+                  "queued_stages": self.queued(), "peak_queued_stages": self.peak_queued_stages, **counts, "python": platform.python_version(),
+                  "tls": ssl.OPENSSL_VERSION, "transport_limits": effective(self.config)}
         with span("generation.write_session"):
             save(self.session_path, record)
-        self.progress("generation", self.done, len(self.sources), **counts, queued_stages=len(self.queue))
+        self.progress("generation", self.done, len(self.sources), **counts, queued_stages=self.queued())
 
     def handle(self, future):
         job = self.active.pop(future)
@@ -234,27 +251,26 @@ class Session:
                 raise RuntimeError(
                     f"Generation failed for {job.sid} at {job.name}, attempt {job.previous + job.tries}: "
                     f"{info['kind']}, HTTP {info['http_status']}, provider code {info['provider_code']}") from None
-            backoff = min(self.config["retry_max_seconds"],
-                          self.config["retry_initial_seconds"] * 2 ** min(job.tries - 1, 32))
-            self.enqueue(job, max(backoff, info["retry_after_seconds"] or 0))
+            delay = retry_delay(self.config, job.tries, info["retry_after_seconds"])
+            if delay is None:
+                raise RuntimeError("Server Retry-After exceeds 60 s. Pausing without an early retry.") from None
+            self.enqueue(job, delay)
         else:
             self.accept(job, response)
 
     def schedule(self, executor):
         # Wait on request completion or on the next eligible retry, whichever comes first.
-        while self.active or self.queue:
-            now = time.monotonic()
-            while self.queue and len(self.active) < self.config["concurrency"] and self.queue[0][0] <= now:
-                _, _, job = heapq.heappop(self.queue)
+        while self.active or self.queued():
+            while (job := self.ready(time.monotonic())) is not None:
                 context = copy_context()
                 with span("generation.queue_dispatch", source_id=job.sid, lang=self.sources[job.sid]["lang"],
                           stage=job.name, attempt=job.previous + job.tries + 1,
-                          queue_depth_before_dispatch=len(self.queue)+1, queue_seconds=time.monotonic() - job.queued_at, retry_delay_seconds=job.retry_delay):
+                          queue_depth_before_dispatch=self.queued()+1, queue_seconds=time.monotonic() - job.queued_at, retry_delay_seconds=job.retry_delay):
                     future = executor.submit(context.run, job.run, self)
                 self.active[future] = job
             timeout = 5
-            if self.queue and len(self.active) < self.config["concurrency"]:
-                timeout = min(timeout, max(0, self.queue[0][0] - time.monotonic()))
+            if self.retries:
+                timeout = min(timeout, max(0, self.retries[0][0] - time.monotonic()))
             if self.active:
                 finished, _ = wait(self.active, timeout=timeout, return_when=FIRST_COMPLETED)
                 for future in finished:

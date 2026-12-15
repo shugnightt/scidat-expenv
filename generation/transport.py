@@ -10,6 +10,7 @@ from email.utils import parsedate_to_datetime
 from urllib.parse import urlsplit
 
 from pipeline.profiling import span
+from .limits import DirectTLS, IdleGuard, LiveEvents
 
 
 class RequestFailure(RuntimeError):
@@ -71,8 +72,9 @@ class Redup:
     @contextmanager
     def open(self, payload, source, stage):
         endpoint = self.endpoint
-        conn = http.client.HTTPSConnection(endpoint.hostname, endpoint.port,
-                                           timeout=self.config["timeout_seconds"], context=self.tls)
+        guard = IdleGuard(self.config)
+        conn = DirectTLS(endpoint.hostname, endpoint.port, self.tls, guard)
+        response = None
         try:
             path = endpoint.path.rstrip("/") + "/chat/completions"
             with span("generation.transport.send_request"):
@@ -88,9 +90,19 @@ class Redup:
                                      retry_after=retry_after(response.getheader("Retry-After")))
             if response.headers.get_content_type() != "text/event-stream":
                 raise RequestFailure("unexpected_response_content_type")
-            yield events(response, ticks=True)
+            yield LiveEvents(events(response, ticks=True), guard)
+        except (OSError, http.client.HTTPException, RequestFailure) as exc:
+            if guard.expired or isinstance(exc, TimeoutError):
+                kind = "stream_deadline" if guard.clock() >= guard.end else "stream_idle"
+                raise RequestFailure(kind, retryable=True) from None
+            raise
         finally:
-            conn.close()
+            guard.close()
+            try:
+                if response is not None:
+                    response.close()
+            finally:
+                conn.close()
 
 
 class Synthetic:
@@ -129,6 +141,8 @@ def consume(transport, payload, source, stage, counters, stop, deadline_seconds)
                     raise RequestFailure("session_interrupted", retryable=True)
                 if time.monotonic() - start > deadline_seconds:
                     raise RequestFailure("stream_deadline", retryable=True)
+                if isinstance(chunks, LiveEvents):
+                    chunks.guard.remaining()
                 if event is None:
                     continue
                 if event.strip() == "[DONE]":
@@ -143,7 +157,12 @@ def consume(transport, payload, source, stage, counters, stop, deadline_seconds)
                 for choice in chunk.get("choices", ()):
                     if choice.get("index", 0) != 0:
                         continue
-                    visible = choice.get("delta", {}).get("content")
+                    delta = choice.get("delta", {})
+                    visible = delta.get("content")
+                    # Count active generation, never store the reasoning stream.
+                    if isinstance(chunks, LiveEvents) and (visible or delta.get("reasoning_content")
+                                                          or delta.get("reasoning") or choice.get("finish_reason")):
+                        chunks.guard.progress()
                     if visible is not None:
                         if not isinstance(visible, str):
                             raise RequestFailure("invalid_visible_content")

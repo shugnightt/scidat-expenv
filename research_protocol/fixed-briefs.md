@@ -52,3 +52,7 @@ set -- iter042-plain120-v1 iter045-open120-v1 iter046-linked120-v1 iter047-open-
 "$PY" -B -m research_protocol.joint_support "$ROOT" fixed48-v1 "$@"
 "$PY" -B -m research_protocol.cue_transfer "$ROOT" fixed48 "$@"
 ```
+
+## Operational amendment before any new writer call
+
+All four new arms use [idle60-v1](transport-limits.md), the user-requested execution bound. The original passive preparation job was withdrawn before creating any of their checkouts. Preserve the V42 provider request exactly in V48. The earlier baseline used the original transport. Report the two baselines separately as planned. No writer outcome was examined to choose this change.

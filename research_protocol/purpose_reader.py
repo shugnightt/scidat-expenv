@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import threading
 
+from generation.limits import retry_delay
 from generation.protocol import settings
 from generation.records import digest, read_record, write_record, utc
 from generation.runner import Counters
@@ -135,8 +136,11 @@ def review(key,payload,folder,api,cfg,counters,stop):
             write_record(f,item)
             if not err["retryable"] or n==cfg["max_attempts"]:
                 return "failed"
-            delay=min(cfg["retry_max_seconds"],cfg["retry_initial_seconds"]*2**(n-1))
-            stop.wait(max(delay,err.get("retry_after_seconds") or 0))
+            delay = retry_delay(cfg,n,err.get("retry_after_seconds"))
+            if delay is None:
+                stop.set()
+                raise RuntimeError("Server Retry-After exceeds 60 s. Review paused.") from None
+            stop.wait(delay)
             continue
         item.update(end=utc(),state="received",response=answer)
         write_record(f,item)
