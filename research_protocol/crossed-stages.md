@@ -41,3 +41,7 @@ set -- iter051-plain240-v2 iter053-outline240-v1 iter054-notes-task240-v1 iter05
 "$PY" -B -m research_protocol.joint_support "$ROOT" stages55-v1 "$@"
 "$PY" -B -m research_protocol.cue_transfer "$ROOT" stages55 "$@"
 ```
+
+### Registered contrasts
+
+After each paired grid run, use `"$PY" -B -m research_protocol.stage_effects "$ROOT" whole` or replace whole with segments. Retain the same parent indices, draw weights, numeric arrays and scored outcomes. Reconstruct only the missing directed TTS divergences and check their absolute difference for every arm and draw. Positive effects indicate a reduction from the plain assignment to the synopsis, or from the plain to the detailed writer. Interaction is the additional reduction from using notes when the writer is detailed. The column for signed shift is a signed difference, with no preferred direction. The two diagonal controls must be beaten in the very same draw and for all three primary measures. A change in the human or generated assignment or mixed metric signature invalidates the contrast. Output is stored in `assessment/stage-effects-55-v1` on the server. Original grid summaries retain native estimates and the whole-text paired shuffle.

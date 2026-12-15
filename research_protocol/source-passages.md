@@ -1,5 +1,13 @@
 # Source passage independence v1
 
+## Current use after clarification on 15 December 2026
+
+**Diagnostic only.** The original plan below and the frozen implementation describe what was counted. After seeing the history and discovery audit, the research question was clarified. A word threshold is not an admission criterion. No automatic exclusion, regeneration, replacement of spans or blocked dispatch follows from these flags. No prospective trial was run with such a hard screen. The paragraph on prospective enforcement below is superseded.
+
+Distinguish a carried argument or passage of prose, an attributed quotation used as an object of analysis, standard nomenclature and incidental overlap. Record extent and context. A substantial passage of supplied prose reproducing the human author's work remains a serious problem for a machine-only corpus. An ordinary name or a brief conventional expression is not evidence that the authoring task was performed by the human. Evaluate this alongside independent delivery, topic, coverage, nuisance cues and the three primary measures. Retain all original results. V49–50 continue as diagnostic comparisons of deliberate exposure. No source-exposure trial is selected on the strength of the metrics alone.
+
+## Original diagnostic design and initial precaution
+
 The objective is a corpus suitable for a binary human / machine task. A response containing a block of the original author's prose has uncertain authorship. Whole documents with such blocks cannot be used as machine-only examples. Mixing itself can be studied separately. [SemEval 2024 Task 8](https://aclanthology.org/2024.semeval-1.279/) distinguishes binary classification from locating a human-to-machine boundary. That transition model does not cover all possible interleavings. [Grusky, Naaman and Artzi, 2018, §3](https://aclanthology.org/N18-1065.pdf) distinguished how much text overlaps and how concentrated those fragments are. We instead report union coverage above several explicit lengths and the longest uninterrupted match. We do not apply their greedy summarization metric or infer any universally safe length.
 
 ## Decisions fixed before running this audit
