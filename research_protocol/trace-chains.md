@@ -29,3 +29,13 @@ done
 ```
 
 The optional `--panel` argument measures one declared panel at a time. Store rosters, source IDs, per-stage checkpoints and receipts under `assessment/trace-chains-v1` on the research server only. A partial batch is resumed by the same command. Computation checks the prior paired measurement fingerprints before each pass. No request goes to a generator.
+
+## Reporting
+
+```sh
+"$PY" -B -m unittest discover -s tests -p test_trace_outcomes.py
+"$PY" -B -m research_protocol.trace_outcomes "$ROOT" lexical
+"$PY" -B -m research_protocol.trace_outcomes "$ROOT" full
+```
+
+The same optional panel flag is available. The first call can run as soon as the shift receipts exist. It summarizes responses on topics with all three lexical outcomes measured. It includes a breakdown by original scenario and passage coverage on **all** assigned topics. For matches count distinct covered target words in normalized exact runs of ten or more words. The intermediate path requires the very same ten-word sequence in all three texts. The complete comparison checks that the intermediate report is unchanged, uses only jointly complete topics, and stores the draws in the panel's comparison-v1 directory. Use the original measurement keys for the indexed comparison, common topics for paired KL. The native adaptive range is per method, the adaptive contrast uses a single range across H, D and U. Positive gains denote a decrease from draft to revision. Do not equate signed changes in Δ with decreases in its magnitude.
