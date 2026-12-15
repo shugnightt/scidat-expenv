@@ -9,6 +9,7 @@ import sys
 from pipeline.io import filehash, read, save
 from .assignment import FIXED, PARENT as ASSIGNMENT_PARENT, proposal
 from .extract_plan import EXTRACT, TASK, proposal as extract_proposal
+from .stage_design import DESIGN, proposal as stage_proposal
 from .replication import FRESH, CONTROL, PILOT
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -28,6 +29,7 @@ REFRESHED = {
     "refresh-colleague": ("iter052-colleague240-v1", "refresh240-development-v1", "colleague.json"),
 }
 ARMS = {
+    **{mode: spec[0] for mode, spec in DESIGN.items()},
     **{mode: spec[0] for mode, spec in REFRESHED.items()},
     **EXTRACT,
     **{mode: spec[0] for mode, spec in FIXED.items()},
@@ -337,6 +339,32 @@ def fixed_writer(checkout, mode):
     reuse_writer(checkout,proposal(mode),ASSIGNMENT_PARENT,'assignment')
 
 
+def crossed(checkout, mode):
+    """Keep the original message conventions of each stage under common settings."""
+    pair = stage_proposal(mode, read(ROOT/"prompts/pair.json"))
+    parent = DESIGN[mode][3]
+    gen = checkout/"generation"
+    if parent:
+        reuse_writer(checkout,pair,parent,"stage_design")
+        # A terminally excluded brief must stay excluded in the paired arm.
+        # Require a matching original failure before replaying that outcome.
+        edit(gen/"study_inherit.py", '        for source in snap["sources"]:',
+             '        cohort = {d["source_id"]:d for d in parent.json("cohort.json")}\n'
+             '        for source in snap["sources"]:')
+        edit(gen/"study_inherit.py", '''and reply["meta"]["finish_reason"] == 'stop',''',
+             '''and (reply["meta"]["finish_reason"] == 'stop' or
+                           (stage=="summary" and cohort[sid]["status"]=="excluded" and
+                            cohort[sid]["reason"].startswith("summary_") and
+                            cohort[sid]["summary_meta"]==reply["meta"])),''')
+    else:
+        wide(checkout,"wide-low",inherit=False)
+        isolate_screening(checkout)
+        discovery_order(checkout)
+        save(checkout/"prompts/pair.json",pair)
+    shutil.copyfile(MODULE/"stage_render.py",gen/"study_render.py")
+    edit(gen/"runner.py", '"fresh600-v1"', '"refresh240-v1"')
+
+
 def extracted(checkout, mode):
     """Reuse SaT only on H. Use the same assignment order in both arms."""
     gen = checkout/"generation"
@@ -422,6 +450,8 @@ def materialize(root, mode, indexed):
         raise ValueError("Checkout drift")
     if mode in ("frozen", "replication-control"):
         offline(dst)
+    elif mode in DESIGN:
+        crossed(dst, mode)
     elif mode in PROSPECTIVE or mode in REFRESHED:
         prospective(dst, mode)
     elif mode in FIXED:
@@ -455,7 +485,7 @@ def materialize(root, mode, indexed):
     subprocess.run(["git", "add", "--", "generation/" + name], cwd=dst, check=True)
     if (dst/"generation/study_screening.py").is_file():
         subprocess.run(["git", "add", "--", "generation/study_screening.py"], cwd=dst, check=True)
-    if mode=="task-extract" or mode in FIXED or mode in SPECIALIST or mode in NIGHT or mode in (
+    if (mode in DESIGN and DESIGN[mode][3]) or mode=="task-extract" or mode in FIXED or mode in SPECIALIST or mode in NIGHT or mode in (
             'continuation', 'author-max', 'wide-max', 'wide-low', 'plain-max', 'plain-low'):
         subprocess.run(["git", "add", "--", "generation/study_inherit.py"], cwd=dst, check=True)
     if mode=="extract-only" or mode in SPECIALIST or mode in NIGHT or mode.startswith("plain-") or mode == 'evidence':

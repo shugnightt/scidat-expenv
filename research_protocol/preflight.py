@@ -10,6 +10,7 @@ from pipeline.io import filehash, hexdigest, read, save
 from pipeline.iteration import generate, sources_from
 from research_protocol.materialize import ARMS, NIGHT, SPECIALIST, PROSPECTIVE, REFRESHED
 from research_protocol.extract_plan import EXTRACT
+from research_protocol.stage_design import DESIGN, PANEL as REFRESH_PANEL
 from research_protocol.assignment import FIXED, PANEL as DISCOVERY
 from research_protocol.panel import PANEL, PARENT, ensure
 from research_protocol.replication import STUDY, PILOT, FRESH
@@ -17,6 +18,8 @@ from research_protocol.replication import STUDY, PILOT, FRESH
 
 def input_panel(mode):
     """Resolve the reservation exactly once, including new groups with the same writer."""
+    if mode in DESIGN:
+        return REFRESH_PANEL
     if mode in REFRESHED:
         return REFRESHED[mode][1]
     if mode in PROSPECTIVE:
@@ -34,7 +37,7 @@ def check(root, mode):
     _, sources = sources_from(panel)
     pair, cfg = load(PAIR_PATH), settings({})
     validate_pair(pair)
-    wide = (mode in REFRESHED or mode in EXTRACT or mode in FIXED or mode in PROSPECTIVE or mode in SPECIALIST or mode in NIGHT
+    wide = (mode in DESIGN or mode in REFRESHED or mode in EXTRACT or mode in FIXED or mode in PROSPECTIVE or mode in SPECIALIST or mode in NIGHT
             or mode.startswith(('wide-', 'plain-')) or mode in ('replication','evidence'))
     budget = 65536 if wide else 32768
     deadline = 7200 if wide else 3600
@@ -56,6 +59,9 @@ def check(root, mode):
             info.update(frozen=len(rows), calls=0)
         else:
             commission = not mode.endswith('rewrite') and mode!='extract-only'
+            if mode in DESIGN:
+                from research_protocol.stage_trial import preflight
+                info.update(preflight(root, mode, sources, cfg, pair))
             if mode in EXTRACT:
                 from research_protocol.extract_audit import verify_parent
                 info.update(verify_parent(root,mode,sources,pair,cfg))
@@ -118,6 +124,15 @@ def check(root, mode):
                            and first["reasoning_effort"] == "low"
                            and "max_completion_tokens" not in first, "First stage")
                 last = request(cfg, pair["article"], "article", source, summary)
+                if mode in DESIGN:
+                    # Original V2 has a user-only message and a character-count hint.
+                    # The complete independent message check precedes the synthetic replay.
+                    ensure(last["max_completion_tokens"]==budget and last["seed"]==42
+                           and last["reasoning_effort"]=="low"
+                           and summary in last["messages"][-1]["content"]
+                           and source["text"] not in last["messages"][-1]["content"],
+                           "Unexpected crossed writer input")
+                    continue
                 if mode in NIGHT:
                     keys = {'temperature','top_p'}
                     ensure(not keys.intersection(first) and
