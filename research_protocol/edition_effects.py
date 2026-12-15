@@ -140,23 +140,25 @@ def summarize(records,lang):
     return dict(assigned=len(subset),traced=len(t),arms=profiles,summary=stats)
 
 
-def resolve(root,fmt):
-    dest = root/"assessment/paired-grid"/STUDY
-    parents,spec = members(root, ORDER)
+def resolve(root,fmt,*,order=ORDER,report=REPORT,study=STUDY):
+    """Reuse the paired, two-control test for a new treatment of the same V42/V48 tasks."""
+    ensure(len(order)==len(set(order))==3 and order[:2]==[PARENT,REPEAT],"Unexpected controls")
+    dest = root/"assessment/paired-grid"/study
+    parents,spec = members(root, order)
     roster = read(dest/"roster.json")
-    ensure(roster["names"]==ORDER and all(roster[k]==v for k,v in spec.items()), "Roster drift")
+    ensure(roster["names"]==order and all(roster[k]==v for k,v in spec.items()), "Roster drift")
     out = dict(roster=filehash(dest/"roster.json"), code=filehash(Path(__file__)),
-               fmt=fmt, order=ORDER, columns=list(KEYS), repeats=REPEATS, scopes={})
+               fmt=fmt, order=order, columns=list(KEYS), repeats=REPEATS, scopes={})
     for scope in ("ALL","ru","en"):
         folder = dest/fmt/scope.upper()
         doc = read(folder/"summary.json")
         chosen = [p for p in parents if scope=="ALL" or p["lang"]==scope]
-        ensure(doc["names"]==ORDER and doc["scope"]==scope.upper() and doc["fmt"]==fmt
+        ensure(doc["names"]==order and doc["scope"]==scope.upper() and doc["fmt"]==fmt
                and doc["parents"]==[p["source_id"] for p in chosen]
                and doc["draws_sha256"]==filehash(folder/"draws.npz") and doc["repeats"]==REPEATS
                and doc["seed"]==BOOTSTRAP_SEED,"Expected a common stratified bootstrap")
         points = []
-        for name in ORDER:
+        for name in order:
             base = root/"assessment"/name/fmt
             ensure(read(base/"summary.json")["observations_sha256"]==doc["inputs"][name]
                    ==filehash(base/"observations.jsonl"),"Observation table drift")
@@ -170,9 +172,9 @@ def resolve(root,fmt):
             for grid in ("fixed","adaptive"):
                 keys = [("adaptive_tts" if grid=="adaptive" and k=="kl_tts" else k) for k in KEYS]
                 samples = np.stack([np.stack([arrays[f"{j}_{k}"] for k in keys],axis=1)
-                                    for j in range(len(ORDER))],axis=1)
+                                    for j in range(len(order))],axis=1)
                 item = compare(np.array(points),samples)
-                for name,k in zip(ORDER[1:],("repeat","first"),strict=True):
+                for name,k in zip(order[1:],("repeat","first"),strict=True):
                     prior = doc["changes"][PARENT+"->"+name][grid]
                     check = item[k]
                     ensure(check["joint"]==prior["joint"] and check["down"][:3]==prior["improves"]
@@ -181,7 +183,7 @@ def resolve(root,fmt):
                 result[grid] = item
                 print(fmt,scope,grid,len(chosen),item["both_controls"])
         out["scopes"][scope.upper()] = result
-    seal(root/"assessment"/REPORT/(fmt+".json"),out)
+    seal(root/"assessment"/report/(fmt+".json"),out)
 
 
 if __name__=="__main__":

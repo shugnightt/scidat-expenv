@@ -36,3 +36,9 @@ set -- iter042-plain120-v1 iter048-author-repeat120-v1 "$RUN"
 ```
 
 All sources, raw data, private code snapshots and checkpoints stay on the research server. The preliminary audit (without the archive flag) may run after delivery of the full cohort. Its evidence is checked again after verification of the full archive.
+
+### Specification of the join check
+
+Fixed after receipt of 120+120 completed turns and before examining their contents or scores. Use 80 NFKC casefolded words on either side of the join. Compare unweighted cosine of word counts, Jaccard of word types and the proportion of right-side words covered by exact five-word matches on the left. Choose the SaT boundary nearest the same fractional word position in V42 and V48. Match to 25% within V57 if the actual join is at or after 50%, otherwise to 75%. Require complete windows and no overlap with the actual join within V57. Prefer the earlier boundary for ties. Keep all losses including absent SaT and token alignment failures. The four-way comparison uses the common subset, 5000 stratified parent draws with the original seed. Markers in the full article and within 300 characters on either side of the join are broad screens. Count all 10- and 50-word matches from opening to continuation. No marker or jump changes inclusion.
+
+Run `research_protocol.serial_effects "$ROOT" preliminary` after the preliminary receipt. Run with `final` after archive verification and with `whole` and `segments` after the corresponding grid. The two-control comparison shares the exact reduction check with V56. Reproduce earlier sealed V56 reports with their own recorded revision.
