@@ -53,6 +53,26 @@ def pack(row, pair_id, quintile, ordinal=0, official=True):
                 tokens=row["token_coverage"]["n_tokens"])
 
 
+def reconcile_full(calc, ref):
+    """Apply the paired analysis eligibility rule only to a whole-text release."""
+    n = ref["n_pairs"]
+    ensure(calc["n"] == [n,n], "Pair inventory")
+    keys = [("kl_tts","kltts"),("delta","delta_shift"),("kl_shuffle","klshuffle_index"),
+            ("forward","kl_h_to_g"),("reverse","kl_g_to_h"),("wasserstein","wasserstein_tts")]
+    if n < 2:
+        reason = "fewer_than_two_pairs" if n else "no_eligible_pairs"
+        ensure(ref["reason"] == reason and all(ref[k] is None for _,k in keys), "Small-scope rule")
+        calc.update({key:None for key,_ in keys})
+        calc.update(reason=reason, jsd=None, small_alpha=None, shuffle_interval=[None,None])
+        return
+    for key, field in keys:
+        x,y = calc[key],ref[field]
+        if x is None or y is None:
+            ensure(x is y, "Availability mismatch in "+key)
+        else:
+            ensure(math.isclose(x,y,rel_tol=1e-12,abs_tol=1e-14), key)
+
+
 def report(rows, out, paths, full=None):
     from pipeline.io import canonical, filehash, save, write_bytes
     ensure(len({r['measurement_signature'] for r in rows}) == 1, 'Multiple signatures')
@@ -66,10 +86,7 @@ def report(rows, out, paths, full=None):
         calc = statistics(group)
         if full is not None:
             ref = next(x for x in full if x["scope"] == scope)
-            ensure(calc['n'] == [ref['n_pairs']] * 2, "Pair inventory")
-            for a, b in [('kl_tts', 'kltts'), ('delta', 'delta_shift'), ('kl_shuffle', 'klshuffle_index')]:
-                if not (calc[a] is None and ref[b] is None):
-                    ensure(math.isclose(calc[a], ref[b], rel_tol=1e-12, abs_tol=1e-14), a)
+            reconcile_full(calc, ref)
         summary['metrics'][scope] = calc
         print(scope, calc['n'], "parents", calc['parents'], "TTS, signed shift, shuffle, W1",
               [round(calc[k], 6) if calc[k] is not None else None

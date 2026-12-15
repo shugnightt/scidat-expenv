@@ -14,9 +14,10 @@ from .report_targets import target_comparisons
 
 
 LABELS = {
-    "scope": "Срез", "n_pairs": "Пар", "kltts": "KLTTS", "kl_h_to_g": "KL H→G",
-    "kl_g_to_h": "KL G→H", "kl_sum": "ΣKL", "jsd": "JSD", "delta_shift": "Δshift",
-    "klshuffle": "KLshuffle",
+    "scope": "Срез", "n_pairs": "Пар", "kltts": "KL_TTS", "kl_h_to_g": "KL H→G",
+    "kl_g_to_h": "KL G→H", "wasserstein_tts": "W₁ TTS", "kl_sum": "ΣKL", "jsd": "JSD",
+    "delta_shift": "Δ_shift", "klshuffle_index": "KL_shuffle · индексная",
+    "klshuffle": "KL_shuffle · парная",
 }
 STAT_LABELS = {"phd": "PHD документа", "mle": "MLE", "tts": "Среднее TTS статьи",
                "perturbation": "Сдвиг после замен", "shuffle": "Сдвиг после перестановки"}
@@ -26,6 +27,8 @@ REASONS = {
     "no_eligible_pairs": "Нет пригодных пар",
     "fewer_than_two_pairs": "В срезе меньше двух пригодных пар",
     "zero_observed_shuffle_mass": "Сумма сдвигов перестановки равна нулю",
+    "zero_raw_shuffle_mass": "Сумма сдвигов перестановки равна нулю",
+    "no_shared_language_with_both_classes": "Нет общего языка для обоих классов",
     "nonpositive_mean_perturbation": "Средний сдвиг после замены равен нулю",
     "summary_blocks_invalid": "Нарушена структура конспекта",
     "summary_content_exceeds_50_percent_of_source": "Содержательная часть конспекта длиннее половины исходника",
@@ -133,15 +136,19 @@ def metric_section(results):
     table_html = html_table(LABELS.values(), rows, "Корпусные метрики", table_id="metrics")
     reasons = []
     for row in results:
-        missing = dict.fromkeys(row.get(k) for k in ("reason", "klshuffle_reason", "delta_shift_reason") if row.get(k))
+        missing = dict.fromkeys(REASONS.get(row[k],row[k]) for k in
+                                ("reason","klshuffle_reason","klshuffle_index_reason","delta_shift_reason")
+                                if row.get(k))
         if missing:
-            label = ", ".join(REASONS.get(r, r) for r in missing)
+            label = ", ".join(missing)
             reasons.append(f"<li>{escape(row['scope'])} · {escape(label)}</li>")
     explanation = "<ul>" + "".join(reasons) + "</ul>" if reasons else ""
     return f"""<section id="metrics-section"><h2>Метрики по языкам и корпусу</h2>
 <p>ALL объединяет языки. H обозначает исходные статьи, G — сгенерированные.
 Для TTS каждую статью представляет одно среднее по её окнам. Дивергенции выражены в натах.</p>
-{table_html}<p class="small">В этой таблице Δshift сохраняет знак.
+{table_html}<p class="small">Для внешних сравнений используем индексную KL_shuffle и модуль Δ_shift.
+Парная KL_shuffle сопоставляет отклики на одном исходнике. В таблице Δ_shift сохраняет знак.
+W₁ измеряет расстояние Вассерштейна в единицах TTS. Малой разности двух KL недостаточно для вывода о близости распределений.
 Прочерк означает, что значение отсутствует.</p>{explanation}</section>"""
 
 

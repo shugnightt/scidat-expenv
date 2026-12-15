@@ -316,7 +316,8 @@ class PipelineTest(unittest.TestCase):
             self.assertAlmostEqual(row["jsd"], (kl(p, midpoint) + kl(q, midpoint))/2)
             self.assertLessEqual(row["jsd"], math.log(2) + 1e-12)
             self.assertGreaterEqual(row["jsd"], -1e-12)
-            cols = ("scope", "n_pairs", "kltts", "kl_h_to_g", "kl_g_to_h", "kl_sum", "jsd", "delta_shift", "klshuffle")
+            cols = ("scope", "n_pairs", "kltts", "kl_h_to_g", "kl_g_to_h", "wasserstein_tts",
+                    "kl_sum", "jsd", "delta_shift", "klshuffle_index", "klshuffle")
             expected_html.append(["—" if row[k] is None else format(row[k], ".5g") if isinstance(row[k], float)
                                   else str(row[k]) for k in cols])
             for key in cols[2:]:
