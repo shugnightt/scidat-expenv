@@ -10,7 +10,7 @@ from pipeline.io import filehash, read, save
 from .assignment import FIXED, PARENT as ASSIGNMENT_PARENT, proposal
 from .extract_plan import EXTRACT, TASK, proposal as extract_proposal
 from .stage_design import DESIGN, proposal as stage_proposal
-from . import edition
+from . import edition, serial
 from .replication import FRESH, CONTROL, PILOT
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -31,6 +31,7 @@ REFRESHED = {
 }
 ARMS = {
     edition.MODE: edition.NAME,
+    serial.MODE: serial.NAME,
     **{mode: spec[0] for mode, spec in DESIGN.items()},
     **{mode: spec[0] for mode, spec in REFRESHED.items()},
     **EXTRACT,
@@ -349,6 +350,29 @@ def editing(checkout):
          "    from .study_render import stamp\n    stamp(out)\n    return index\n")
 
 
+def serial_writing(checkout):
+    """Use the same scheduler, production lock, journal and inherited brief for both turns."""
+    reuse_writer(checkout,serial.proposal(),ASSIGNMENT_PARENT,"serial")
+    gen = checkout/"generation"
+    shutil.copyfile(MODULE/"serial_render.py",gen/"study_render.py")
+    edit(gen/"study_inherit.py",'check(job.name == "article" and (job.sid, "summary") in index',
+         'check(job.name in ("opening","article") and (job.sid, "summary") in index')
+    runner = gen/"runner.py"
+    edit(runner,'        summary = self.rows[sid].get("summary") if stage == "article" else None',
+         '        from .study_render import payload_for')
+    edit(runner,'            payload = request(self.config, self.pair[stage], stage, source, summary)',
+         '            payload = payload_for(request,self.config,self.pair,stage,source,self.rows[sid])')
+    edit(runner,'    def accept(self, job, response):','''    def accept(self, job, response):
+        if job.name in ("opening","article"):
+            from .study_render import accept_piece
+            return accept_piece(self,job,response)''')
+    edit(runner,'                self.stage(job.sid, "article")','                self.stage(job.sid, "opening")')
+    edit(checkout/"pipeline/segment_source.py",'        for key in ("summary_meta", "article_meta"):',
+         '''        from generation.study_render import verify_delivery
+        verify_delivery(parent,article)
+        for key in ("summary_meta", "article_meta"):''')
+
+
 def crossed(checkout, mode):
     """Keep the original message conventions of each stage under common settings."""
     pair = stage_proposal(mode, read(ROOT/"prompts/pair.json"))
@@ -462,6 +486,8 @@ def materialize(root, mode, indexed):
         offline(dst)
     elif mode==edition.MODE:
         editing(dst)
+    elif mode==serial.MODE:
+        serial_writing(dst)
     elif mode in DESIGN:
         crossed(dst, mode)
     elif mode in PROSPECTIVE or mode in REFRESHED:
@@ -497,7 +523,7 @@ def materialize(root, mode, indexed):
     subprocess.run(["git", "add", "--", "generation/" + name], cwd=dst, check=True)
     if (dst/"generation/study_screening.py").is_file():
         subprocess.run(["git", "add", "--", "generation/study_screening.py"], cwd=dst, check=True)
-    if (mode in DESIGN and DESIGN[mode][3]) or mode in ("task-extract",edition.MODE) or mode in FIXED or mode in SPECIALIST or mode in NIGHT or mode in (
+    if (mode in DESIGN and DESIGN[mode][3]) or mode in ("task-extract",edition.MODE,serial.MODE) or mode in FIXED or mode in SPECIALIST or mode in NIGHT or mode in (
             'continuation', 'author-max', 'wide-max', 'wide-low', 'plain-max', 'plain-low'):
         subprocess.run(["git", "add", "--", "generation/study_inherit.py"], cwd=dst, check=True)
     if mode=="extract-only" or mode in SPECIALIST or mode in NIGHT or mode.startswith("plain-") or mode == 'evidence':
