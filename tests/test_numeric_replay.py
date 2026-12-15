@@ -31,8 +31,8 @@ class NumericReplay(unittest.TestCase):
 
     def test_selection_does_not_use_outcomes(self):
         rows = [dict(lang=l,origin=o,source_id=l+"-"+str(n),token_coverage=dict(n_tokens=n))
-                for l in ("ru","en") for o in ("human","generated") for n in (1090,1510,3600,3900,6000)]
+                for l in ("ru","en") for o in ("human","generated") for n in (1090,1510,3600,3900,6000,11200,11900)]
         a = select(rows)
         self.assertEqual(len(a),8)
         self.assertEqual(a,select(list(reversed(rows))))
-        self.assertEqual({sid.split("-")[1] for sid,o in a},{"1510","3900"})
+        self.assertEqual({sid for sid,o in a},{"en-1510","en-3900","ru-3600","ru-11200"})

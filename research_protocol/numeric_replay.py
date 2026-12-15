@@ -17,10 +17,10 @@ from transforms.dictionaries import checked, lookup, FILES
 from transforms.lexical import inventory
 from .replication import FRESH, seal, ensure
 
-ID = "numeric-replay-15-v1"
+ID = "numeric-replay-15-v2"
 RUNS = (FRESH, "iter042-plain120-v1")
 ORIGINS = ("human","generated")
-LIMIT = 6500
+LIMIT = 13000
 TOL = 1e-8
 
 
@@ -83,7 +83,9 @@ def global_measures(d, seed, row, errors):
     slope = ols(sizes,means)
     require_close(slope,fit["slope"],"global_slope",errors)
     require_close(1/(1-slope),row["phd"],"global_phd",errors)
-    neighbours = np.sort(d,axis=1)[:,1:21]
+    neighbours = np.empty((n,20))
+    for i in range(0,n,128):
+        neighbours[i:i+128] = np.sort(d[i:i+128],axis=1)[:,1:21]
     ensure(np.all(neighbours>0),"MLE duplicate, inspect before proceeding")
     observed = row["fits"]["mle"]["by_k"]
     by_k = []
@@ -247,8 +249,9 @@ def select(rows):
     chosen = []
     for lang in ("ru","en"):
         for origin in ORIGINS:
-            for large,target in ((False,1500),(True,3850)):
-                candidates = groups[lang,origin,large]
+            regimes = ((False,1500),(True,3850)) if lang=="en" else ((True,0),(True,11500))
+            for large,target in regimes:
+                candidates = [(n,sid) for n,sid in groups[lang,origin,large] if (sid,origin) not in chosen]
                 ensure(candidates, "Missing sample from a distance regime")
                 n,sid = min(candidates,key=lambda v:(abs(v[0]-target),v[1]))
                 ensure(1000<=n<=LIMIT,"Outside memory or window range, document exception")
