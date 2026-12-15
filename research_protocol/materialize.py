@@ -16,7 +16,7 @@ NIGHT = {'night-a': {}, 'night-t70': {'temperature': 0.70}, 'night-p85': {'top_p
          'night-repeat-large': {}}
 SPECIALIST = {"specialist-request": PILOT, "specialist-evidence": "iter039-evidence60-v1"}
 ARMS = {
-    'specialist-request': 'iter040-specialist-request60-v1',
+    'specialist-request': 'iter040-specialist-request60-v2',
     'specialist-evidence': 'iter041-specialist-evidence60-v1',
     **{k: 'night14-' + k[6:] + ('-260-v1' if k.endswith('large') else '-60-v1') for k in NIGHT},
     'evidence': 'iter039-evidence60-v1',
@@ -248,8 +248,8 @@ def specialist(checkout, mode):
     shutil.copyfile(MODULE/'inherit.py', inherited)
     edit(inherited, "              and current['pair']['article'] == snap['pair']['article']",
          "              and valid_writer(current['pair'], snap['pair'])")
-    edit(inherited, 'from functools import lru_cache',
-         'from functools import lru_cache\nfrom research_protocol.writer_trial import valid_writer')
+    edit(inherited, 'def inherit_index(out):',
+         'def inherit_index(out):\n    from research_protocol.writer_trial import valid_writer')
     if mode == "specialist-evidence":
         edit(inherited, 'STRICT = "iter034-commission60-v1"', 'STRICT = "'+SPECIALIST[mode]+'"')
         old = inherited.read_text(encoding="utf-8")

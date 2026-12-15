@@ -27,7 +27,7 @@ Per row, start once, use the standard resume path only for interrupted productio
 
 | MODE | RUN | CONTROL | GRID |
 |---|---|---|---|
-| specialist-request | iter040-specialist-request60-v1 | iter037b-plain-low60-v1 | grid40-v1 |
+| specialist-request | iter040-specialist-request60-v2 | iter037b-plain-low60-v1 | grid40-v1 |
 | specialist-evidence | iter041-specialist-evidence60-v1 | iter039-evidence60-v1 | grid41-v1 |
 
 ```sh
@@ -41,3 +41,5 @@ cd "$SRC"
 ```
 
 Use `assessment --whole-only` and `paired_grid --formats whole` for early checked whole results. Finish the segment step under the same plan. In all four arms use the same parent IDs for the joint analysis with study name `grid-four41-v1` and arm order V37b, V40, V39, V41. Store the frozen results on the server.
+
+The initial V40 checkout (suffix v1) failed to import during preflight before production. It is reserved. The v2 checkout delays importing the verification module until the first actual lookup. The scientific condition and assigned roster remain unchanged.

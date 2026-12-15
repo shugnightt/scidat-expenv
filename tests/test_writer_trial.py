@@ -1,6 +1,8 @@
 from copy import deepcopy
 from pathlib import Path
 import tempfile
+import subprocess
+import sys
 import unittest
 
 from pipeline.io import read
@@ -52,11 +54,16 @@ class WriterTrialTest(unittest.TestCase):
         for mode, parent in SPECIALIST.items():
             with tempfile.TemporaryDirectory() as d:
                 out = Path(d)
-                for name in ("generation", "pipeline", "prompts"):
+                for name in ("generation", "pipeline", "prompts", "research_protocol", "transforms", "measurement"):
                     shutil.copytree(MODULE.parent/name, out/name, ignore=shutil.ignore_patterns("__pycache__"))
+                shutil.copyfile(MODULE.parent/"run.py", out/"run.py")
                 specialist(out, mode)
                 for name in ("generation/study_inherit.py", "generation/protocol.py",
                              "generation/runner.py", "pipeline/iteration.py"):
                     compile((out/name).read_text(encoding="utf-8"), name, "exec")
                 current = read(out/"prompts/pair.json")
                 self.assertTrue(valid_writer(current, self.fixture(parent)[0]))
+                subprocess.run(
+                    [sys.executable, "-B", "-c",
+                     "import sys; sys.path.append(sys.argv[1]); import research_protocol.preflight", str(MODULE.parent)],
+                    cwd=out, check=True)
