@@ -15,14 +15,19 @@ from research_protocol.panel import PANEL, PARENT, ensure
 from research_protocol.replication import STUDY, PILOT, FRESH
 
 
-def check(root, mode):
-    dataset = STUDY if mode in ('replication','replication-control') or mode.endswith('-large') else PANEL
+def input_panel(mode):
+    """Resolve the reservation exactly once, including new groups with the same writer."""
     if mode in REFRESHED:
-        dataset = REFRESHED[mode][1]
+        return REFRESHED[mode][1]
     if mode in PROSPECTIVE:
-        dataset = PROSPECTIVE[mode][1]
-    if mode in REFRESHED or mode in EXTRACT or mode in FIXED:
-        dataset = DISCOVERY
+        return PROSPECTIVE[mode][1]
+    if mode in EXTRACT or mode in FIXED:
+        return DISCOVERY
+    return STUDY if mode in ('replication','replication-control') or mode.endswith('-large') else PANEL
+
+
+def check(root, mode):
+    dataset = input_panel(mode)
     panel = root / 'datasets' / dataset
     panel_meta = read(root / "checks" / (dataset + ".json"))
     ensure(panel_meta['manifest_sha256'] == filehash(panel / "manifest.json"), "Panel changed")

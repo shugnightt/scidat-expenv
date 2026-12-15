@@ -24,7 +24,7 @@ PROSPECTIVE = {
     "discovery-task": ("iter044-task120-v1", "fresh120-discovery-v1", "task_only.json"),
 }
 REFRESHED = {
-    "refresh-base": ("iter051-plain240-v1", "refresh240-development-v1", None),
+    "refresh-base": ("iter051-plain240-v2", "refresh240-development-v1", None),
     "refresh-colleague": ("iter052-colleague240-v1", "refresh240-development-v1", "colleague.json"),
 }
 ARMS = {

@@ -8,10 +8,17 @@ from pipeline.io import hexdigest, read
 from research_protocol.fresh_input import REFRESH, partition
 from research_protocol.materialize import ROOT, ARMS, REFRESHED, prospective
 from research_protocol.replenishment import roles_for
+from research_protocol.preflight import input_panel
 from research_protocol.render import messages_for, validate_pair
 
 
 class Replenishment(unittest.TestCase):
+    def test_reserved_input_panel(self):
+        for mode in ("refresh-base", "refresh-colleague"):
+            self.assertEqual(input_panel(mode), "refresh240-development-v1")
+        for mode in ("discovery-base", "hint-absent", "extract-only", "task-extract"):
+            self.assertEqual(input_panel(mode), "fresh120-discovery-v1")
+
     def test_isolation(self):
         panel = REFRESH.parts[0][0]
         rows = [dict(source_id=str(i),duplicate_group=str(i),text=str(i),sha256=hexdigest(str(i).encode()),
