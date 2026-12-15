@@ -59,11 +59,23 @@ def records(parent):
         if not entries:
             return None
         keys = [p for p in entries if p.endswith("/request.json")]
-        ensure(len(keys)==1,"Ambiguous live/inherited response")
-        base = keys[0].removesuffix("request.json")
-        attempts = sorted(p for p in entries if p.startswith(base+"attempt-") and p.endswith(".json"))
-        ensure(attempts and all(p.startswith(base) for p in entries),"Inconsistent stage lineage")
-        req = validated(keys[0])
+        attempts = sorted(p for p in entries if p.rsplit("/",1)[1].startswith("attempt-")
+                          and p.endswith(".json"))
+        origins = {p.rsplit("/",1)[0]+"/" for p in attempts}
+        ensure(len(origins)==1,"Missing or competing response histories")
+        base = origins.pop()
+        source_key = base+"request.json"
+        ensure(source_key in keys and len(entries)==len(keys)+len(attempts),"Incomplete history")
+        req = validated(source_key)
+        if len(keys)>1:
+            # reuse() stores the new stage signature but makes no new model call.
+            # The original call carries its own snapshot-dependent stage signature.
+            current = "generation/documents/"+hexdigest(sid.encode())+"/"+stage+"/request.json"
+            ensure(len(keys)==2 and current in keys and base.startswith("provenance/"),
+                   "Unexpected duplicate request")
+            local = validated(current)
+            ensure(all(local[k]==req[k] for k in ("source_id","stage","payload")),
+                   "Different request in inherited stage")
         last = validated(attempts[-1])
         ensure(req["source_id"]==sid and req["stage"]==stage and last["state"]=="succeeded"
                and last["stage_sha256"]==req["stage_sha256"],"Invalid stage")

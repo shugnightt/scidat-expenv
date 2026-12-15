@@ -48,6 +48,19 @@ class Traces(unittest.TestCase):
         read = records(SimpleNamespace(files=files,json=files.__getitem__))
         self.assertTrue(read("sid","summary")[2]["inherited"])
         self.assertIsNone(read("sid","article"))
+        live = prefix.split("provenance/a/")[1]
+        local = dict(q,stage_sha256="new signature")
+        files[live+"request.json"] = dict(sha256=digest(local),record=local)
+        lookup = lambda:records(SimpleNamespace(files=files,json=files.__getitem__))("sid","summary")
+        self.assertEqual(lookup(),read("sid","summary"))
+        changed = dict(local,payload={"messages":[{"role":"user","content":"other"}]})
+        files[live+"request.json"] = dict(sha256=digest(changed),record=changed)
+        with self.assertRaisesRegex(ValueError,"Different request"):
+            lookup()
+        files[live+"request.json"] = dict(sha256=digest(local),record=local)
+        files[live+"attempt-001.json"] = files[prefix+"attempt-001.json"]
+        with self.assertRaisesRegex(ValueError,"competing"):
+            lookup()
         reply["raw"]="changed"
         with self.assertRaises(ValueError):
             read("sid","summary")
