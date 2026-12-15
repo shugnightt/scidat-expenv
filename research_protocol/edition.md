@@ -27,3 +27,19 @@ set -- iter042-plain120-v1 iter048-author-repeat120-v1 "$RUN"
 "$PY" -B -m research_protocol.domain_support "$ROOT" edition56-v1
 "$PY" -B -m research_protocol.participation "$ROOT" edition56-v1 "$@"
 ```
+
+## Additional checks
+
+```sh
+"$PY" -B -m unittest discover -s tests -p test_edition_effects.py
+"$PY" -B -m research_protocol.edition_audit "$ROOT" synthesis
+"$PY" -B -m research_protocol.edition_effects "$ROOT" preliminary
+# Following verification of the full archives and the common grid
+"$PY" -B -m research_protocol.fragment_audit "$ROOT" discovery iter056-synthesis120-v1
+for scope in final whole segments
+do
+  "$PY" -B -m research_protocol.edition_effects "$ROOT" "$scope"
+done
+```
+
+The optional preliminary pass requires a complete generation cohort. Both passes check every assignment. For each admitted article count target positions in exact ten-word runs matching the human or one of the drafts, and the union of both draft masks. Count literal editorial terms as a flag to read in context. Record repeated sequences, agreement and transmission of digit strings of two or more digits. A digit string match or divergence is neither a factual judgment nor a selection rule. First and second in passage coverage refer to presentation order. In the performance contrast they denote V42 and V48. Require strict inequalities on all six differences for improvement over both controls, also show the intersection with smaller W1.

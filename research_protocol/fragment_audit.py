@@ -257,6 +257,9 @@ def receipt(target,label,stamp,rows):
 
 def audit(root,where,panel,names):
     count,plan = PLANS[panel]
+    if panel=="discovery":
+        from .edition import NAME
+        plan = (*plan,NAME)
     ensure(names and len(set(names))==len(names) and set(names)<=set(plan),"Unregistered comparison")
     def archive(run):
         return open_parent(root/"lab/exports"/(run+".zip"))
