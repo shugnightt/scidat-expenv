@@ -193,6 +193,8 @@ def main():
     parser.add_argument('root', type=Path)
     parser.add_argument('run')
     parser.add_argument('--whole-only', action='store_true')
+    parser.add_argument('--serial-supplement', action='store_true',
+                        help='Use the verified V57 release with the omitted opening journals')
     args = parser.parse_args()
     root = args.root.resolve(strict=True)
     checkout = (root / "code" / args.run).resolve(strict=True)
@@ -207,6 +209,9 @@ def main():
     archive = workspace / 'exports' / (name + '.zip')
     dest = root / 'assessment' / name
     with lock(root / 'checks' / (name + '-assessment.lock')):
+        if args.serial_supplement:
+            from .serial_release import certified
+            archive = certified(root, name)
         settings, inputs = whole(archive, checkout, dest / 'whole')
         if not args.whole_only:
             parts(archive, checkout, workspace, dest / 'segments', settings, inputs)

@@ -47,7 +47,7 @@ def build(result, run_id, exports, *, timings=None):
     fixed.update(s["article_path"] for s in read(result / "cohort.json") if s["article_path"])
     files = [result.joinpath(*safe_parts(name)) for name in sorted(fixed)]
     evidence = re.compile(r"(?:generation/(?:sessions/[a-f0-9]{32}|documents/[a-f0-9]{64}/"
-                          r"(?:summary|article)/(?:request|attempt-[0-9]{6,}))|transformations/[a-f0-9]{64})\.json")
+                          r"(?:summary|opening|article)/(?:request|attempt-[0-9]{6,}))|transformations/[a-f0-9]{64})\.json")
     for area in ("generation", "transformations"):
         files.extend(p for p in sorted((result / area).rglob("*.json"))
                      if evidence.fullmatch(p.relative_to(result).as_posix()))

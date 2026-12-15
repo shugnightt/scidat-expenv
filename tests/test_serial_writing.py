@@ -15,6 +15,17 @@ def packet(raw,stop="stop"):
 
 
 class SerialWriting(unittest.TestCase):
+    def test_strict_supplement(self):
+        from research_protocol.serial_release import check_files
+        old = {"article": 1}
+        extra = {"opening": 2}
+        check_files(old, {**old, **extra}, extra)
+        for invalid in [old, extra, {"article": 3, **extra}, {**old, **extra, "new": 4}]:
+            with self.assertRaises(ValueError):
+                check_files(old, invalid, extra)
+        with self.assertRaises(ValueError):
+            check_files(old, old, old)
+
     def setUp(self):
         self.pair = proposal()
         self.src = dict(text="A confidential source that must never appear.",lang="en")
