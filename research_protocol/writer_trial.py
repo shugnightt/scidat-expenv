@@ -108,17 +108,21 @@ def verify_parent(root, mode, sources, pair, cfg, panel):
     return dict(control=ref, control_files=stamps, invitations=available, reused=60)
 
 
-def history(base, snap, sid, stage):
+def history(base, snap, sid, stage, *, interruption=None):
     folder = base/"generation/documents"/hexdigest(sid.encode())/stage
     item = read_record(folder/"request.json")
     key = digest(dict(snapshot_sha256=digest(snap), source_id=sid, stage=stage,
                       request_sha256=digest(item["payload"])))
     ensure(item == dict(stage_sha256=key, source_id=sid, stage=stage, payload=item["payload"]),
            "Stage signature")
-    trials = [read_record(f) for f in sorted(folder.glob("attempt-*.json"))]
+    files = sorted(folder.glob("attempt-*.json"))
+    trials = [read_record(f) for f in files]
     for i, t in enumerate(trials, 1):
+        state = "succeeded" if i == len(trials) else "failed"
+        if stage == "article" and i == 1 and len(trials) == 2 and t == interruption:
+            state = "started"
         ensure(t["stage_sha256"] == key and t["attempt"] == i and
-               t["state"] == ("succeeded" if i == len(trials) else "failed"), "Attempt chain")
+               files[i-1].name == f"attempt-{i:06d}.json" and t["state"] == state, "Attempt chain")
     return item, trials
 
 

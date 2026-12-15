@@ -15,8 +15,10 @@ from .fresh_input import PACKAGE, PANELS
 from .materialize import PROSPECTIVE
 from .replication import FRESH, ensure, seal
 from .writer_trial import history, expected_form
+from .recovery import interrupted_article
 
 MODULE = Path(__file__).parent
+AUDIT = "prospective-v2"
 
 
 def roles_for(sources, panel, registration):
@@ -109,6 +111,11 @@ def audit(root, mode, archived):
     ensure({p.name for p in docs.iterdir()} == {hexdigest(i.encode()) for i in rows}, "Unknown job")
     result = dict(name=name, archived=archived, plan=digest(plan), snapshot=digest(snap),
                   cohort=filehash(base/"cohort.json"), documents={}, code=filehash(Path(__file__)))
+    result["attempt_verifier"] = filehash(MODULE/"writer_trial.py")
+    pending = None
+    if name == "iter043-materials120-v1":
+        pin = (root/"day15/interrupt43.sha256").read_text().strip()
+        pending, result["interrupted"] = interrupted_article(root, base, pin)
     counts = Counter()
     for source in sources:
         sid = source["source_id"]
@@ -118,8 +125,8 @@ def audit(root, mode, archived):
         attempts = {}
         note = None
         for stage in ("summary","article"):
-            req, trials = history(base, snap, sid, stage)
-            ensure(trials and all(t["error"]["retryable"] for t in trials[:-1])
+            req, trials = history(base, snap, sid, stage, interruption=pending)
+            ensure(trials and all(t == pending or t["error"]["retryable"] for t in trials[:-1])
                    and req["payload"] == expected_form(cfg, pair[stage], source, note), "Unexpected request")
             ans = trials[-1]["response"]
             text = ans["normalized"]
@@ -150,6 +157,7 @@ def audit(root, mode, archived):
             ensure(body == text.encode() and hexdigest(body) == row["article_sha256"], "Article drift")
         result["documents"][sid] = dict(reason=reason, stages=attempts)
     result["attempts"] = dict(counts)
+    ensure(counts["article.started"] == int(pending is not None), "Unexpected interrupted count")
     if archived:
         with open_parent(root/"lab/exports"/(name+".zip")) as parent:
             ensure(parent.run_id == name and not parent.conditions["synthetic"], "Wrong archive")
@@ -167,7 +175,7 @@ if __name__ == "__main__":
     args = parser.parse_args()
     root = args.root.resolve(strict=True)
     os.umask(0o077)
-    target = root/"assessment/prospective-v1"/PROSPECTIVE[args.mode][0]
+    target = root/"assessment"/AUDIT/PROSPECTIVE[args.mode][0]
     with lock(target/".lock"):
         data = audit(root, args.mode, args.archives)
         seal(target/("final.json" if args.archives else "preliminary.json"), data)

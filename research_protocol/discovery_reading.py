@@ -12,7 +12,7 @@ from pipeline.io import filehash, hexdigest, lock, read, safe_parts
 from .cross_order import contrast
 from .materialize import PROSPECTIVE
 from .order_review import collect
-from .prospective import audit
+from .prospective import audit, AUDIT
 from .purpose_outcomes import decision, CHECKS, overview, SCORES
 from .purpose_reader import history, request, SCHEMA, PARALLEL
 from .replication import seal, ensure
@@ -173,7 +173,7 @@ def finalize(root, target, info):
                  archives={})
     for mode in MODES:
         name = PROSPECTIVE[mode][0]
-        path = root/"assessment/prospective-v1"/name/"final.json"
+        path = root/"assessment"/AUDIT/name/"final.json"
         cert = audit(root,mode,True)
         ensure(cert == read(path) and cert["archived"] and cert["archive"], "Archive drift")
         del cert["archive"]

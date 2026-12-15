@@ -76,3 +76,11 @@ On the shared six readings, count 0, 1 or 2 positive judgments per method for th
 ```
 
 Only `read` may contact the configured model. `report` reconstructs and seals the reading analysis from existing responses. Run `final` after the three prospective archive checks. It repeats that reconstruction offline and links the archive evidence.
+
+## Recovery during discovery
+
+The V43 client waited for name resolution with 119 of 120 jobs complete. Preserve both generation sessions, including the first session's last recorded counters. A new process with the very same source tree, configuration and working directory used the standard resume path. Exactly one journal entry remained at `started`. The client cannot infer billing or remote execution solely from that state. Never issue an extra request while the original worker might still be running. Reusing the request on an interrupted stage is a transport recovery. Treating an unwanted response as interrupted is forbidden.
+
+Audit v2 writes to `assessment/prospective-v2` and does not change generation or measurement. For this one run only, it requires the private pre-interruption proof `day15/interrupt43.json` and its independently recorded SHA-256 in `day15/interrupt43.sha256`. Compare the snapshot and every original request and attempt, check that the only pending item was the first attempt for one article, and require exactly one new attempt on that stage in a later process. Reject changes and ambiguous overlaps. Preserve prior checks under v1. Use v2 consistently to verify all three archives and their readings. The first launch guard expected one session, so it stopped without issuing the next batch. Use the v2 audit before starting V44.
+
+For stalled generation first identify the live process, lock, open responses, last progress and pending checkpoints. A long active response may be valid. A socket timeout does not cover every part of name resolution. Use the documented retry queue for failed requests and retain failed attempts. If a single client is verifiably stuck before sending, keep a separate receipt, stop that client only after rechecking identity and active work, verify release of the lock and resume with the unchanged launch command. Never count an inactive process's last counters as live work.
