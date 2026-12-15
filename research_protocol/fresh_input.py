@@ -44,6 +44,9 @@ ORIGINAL = Intake(PACKAGE,SEED,((PANELS[0],12,1),(PANELS[1],48,5)))
 REFRESH = Intake("refresh240-20261215-v1",2026121502,(("refresh240-development-v1",24,2),),
                  ((PACKAGE,PANELS),))
 
+EXEMPLARS = Intake("exemplars240-20261215-v1",2026121503,(("exemplars240-context-v1",24,2),),
+                   ((PACKAGE,PANELS),(REFRESH.name,tuple(k for k,_,_ in REFRESH.parts))))
+
 
 def check(condition, reason):
     if not condition:
@@ -340,10 +343,12 @@ def main():
     parser.add_argument("root", type=Path)
     parser.add_argument("archive", type=Path)
     parser.add_argument("--sha256")
-    parser.add_argument("--refresh", action="store_true")
+    kinds = parser.add_mutually_exclusive_group()
+    kinds.add_argument("--refresh",action="store_true")
+    kinds.add_argument("--exemplars",action="store_true")
     args = parser.parse_args()
     root = args.root.resolve(strict=True)
-    design = REFRESH if args.refresh else ORIGINAL
+    design = EXEMPLARS if args.exemplars else REFRESH if args.refresh else ORIGINAL
     dest = args.archive.resolve()
     os.umask(0o077)
     if args.mode=="pack":

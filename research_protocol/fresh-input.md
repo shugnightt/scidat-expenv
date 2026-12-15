@@ -31,3 +31,12 @@ python -B -m research_protocol.fresh_input pack . .runtime/day15/refresh240-2026
 "$PY" -B -m unittest discover -s tests -p test_fresh_input.py
 "$PY" -B -m research_protocol.fresh_input admit "$ROOT" "$HOME/refresh240-20261215-v1.zip" --sha256 "$DIGEST" --refresh
 ```
+
+## Independent reference works for the context experiment
+
+Keep the same screened source population and take the next disjoint 120 RU and 120 EN, seed 2026121503. Exclude all assignments of both earlier private packages (including unobserved, failed and reserved documents), all historical assignments and all protected groups. Verify both original receipts and all panel manifests on the server. Reproduce the earlier inputs with their original releases (5b226ad and 4fd6e03). These new works are never targets, training examples or substitutes for an unsuccessful target. They serve only as disjoint examples for the form of writing. Partition 20/2/2 per language and input-length quintile. A reference can only occur in one role, assigned once, independently of generated material. Keep the 480 confirmation documents sealed. Record evidence of any source passage reused in a new text separately for the paired article and the example.
+
+```sh
+python -B -m research_protocol.fresh_input pack . .runtime/day15/exemplars240-20261215-v1.zip --exemplars
+"$PY" -B -m research_protocol.fresh_input admit "$ROOT" "$ROOT/exemplars240-20261215-v1.zip" --sha256 "$DIGEST" --exemplars
+```
