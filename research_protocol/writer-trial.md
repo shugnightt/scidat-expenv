@@ -56,3 +56,7 @@ Report the two within-brief changes in the numbers of parents with 0, 1 or 2 sup
 "$PY" -B -u -m research_protocol.writer_review "$ROOT" read
 "$PY" -B -m research_protocol.writer_review "$ROOT" report
 ```
+
+## Joint contrast on the common four-arm support
+
+After the four-way grids are complete, run `"$PY" -B -m research_protocol.factorial "$ROOT" whole` and the same command with `segments`. Use the same signed control minus intervention convention and the same draws across all cells. Also report the change in writer gain from request to evidence, and the number of draws that improve all three metrics in both brief families. For this interaction positive means a greater reduction under evidence. The mean is the average of two changes in scores. It does not evaluate a corpus assembled by mixing methods. The signed shift is additional. Reproduce the first within-family comparison in the common grid as a cross-check. Do not equate this nonrandomized interaction with a causal estimate across different time periods.
