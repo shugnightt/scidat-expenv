@@ -297,8 +297,17 @@ def materialize(root, mode, indexed):
         subprocess.run(["git", "add", "--", "generation/study_inherit.py"], cwd=dst, check=True)
     if mode in NIGHT or mode.startswith("plain-") or mode == 'evidence':
         subprocess.run(["git", "add", "--", "generation/study_sources.py"], cwd=dst, check=True)
-    subprocess.run(["git", "-c", "user.name=SciDat laboratory", "-c", "user.email=scidat@localhost",
-                    "commit", "-qm", "Materialize " + ARMS[mode] + " from " + ref], cwd=dst, check=True)
+    # This private derivative has the same owner as its pinned source revision.
+    owner = subprocess.check_output(
+        ["git", "show", "-s", "--format=%an%x00%ae", ref], cwd=dst, text=True
+    ).strip().split("\0")
+    if len(owner) != 2 or not all(owner):
+        raise ValueError("Missing source owner")
+    env = os.environ.copy()
+    for role in ("AUTHOR", "COMMITTER"):
+        env["GIT_" + role + "_NAME"], env["GIT_" + role + "_EMAIL"] = owner
+    subprocess.run(["git", "commit", "-qm", "Materialize " + ARMS[mode] + " from " + ref],
+                   cwd=dst, env=env, check=True)
     # This checkout is private, even its remote points only to a local repository.
     (dst / ".runtime").symlink_to((root / "release-validation/.runtime").resolve(strict=True))
     if mode not in ("frozen", "replication-control"):
