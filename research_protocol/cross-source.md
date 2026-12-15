@@ -1,0 +1,9 @@
+# Cross-source overlap before further detector fits
+
+Run `python -B -m research_protocol.cross_source "$R"` on the verified research host. The report covers measured H, G of both training conditions including their held-out groups, unused H from the archived 400, and all 600 new human documents. The 480 are processed solely for contamination screening with no outcome or content review, and retain every assigned role. The 13 official external tests are queries against the index. This audit makes no claim about overlap among the tests themselves.
+
+Use equality after NFKC, case folding and collapsing whitespace, or Jaccard at least 4/5 for two sets of contiguous five-word sequences. Words consist of Unicode letters and numbers. Count an exact short match even if both sets are empty. This cutoff targets close copies. It cannot catch every derived, translated or excerpted work.
+
+The candidate filter is exact. A qualifying nonempty pair with set sizes n and m needs at least 4/5 of each set in its intersection. Its sizes differ by a factor at most 5/4. The smallest shared element in lexicographic order must appear among the first floor(n/5)+1 and floor(m/5)+1 entries. Check the full intersection and union using integer comparison. Include tests against exhaustive enumeration.
+
+Preserve a table of edges including same-parent matches. Investigate these as possible copying within a group. If an edge connects distinct groups across roles or with an external test, stop the affected new training contrast, follow transitive links, keep evaluation groups out of training and record any affected evaluations as contaminated. Register the revised split separately without replacement. Keep published memberships, earlier weights, assignments and metrics intact. No outcome-based drops. Also tabulate two dash forms and the hyphen for each measured split and class to audit a proposed formatting intervention.
