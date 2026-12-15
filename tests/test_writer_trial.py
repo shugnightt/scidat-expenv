@@ -21,8 +21,7 @@ class WriterTrialTest(unittest.TestCase):
         for lang in systems:
             if writer != PILOT:
                 base["article"][lang]["text"] += "\n\n"+delivery[lang]
-            else:
-                current["article"][lang]["text"] += "\n\n"+delivery[lang]
+            current["article"][lang]["text"] += "\n\n"+delivery[lang]
             current["article"][lang]["system"] = systems[lang]
         return base, current
 
@@ -43,6 +42,9 @@ class WriterTrialTest(unittest.TestCase):
                     with self.assertRaises(ValueError):
                         writer_change(prior, dict(payload, **{key:None}), lang)
             new["article"]["ru"]["text"] += " "
+            self.assertFalse(valid_writer(new, old))
+            old, new = self.fixture(writer)
+            new["article"]["en"]["text"] = read(MODULE/"commission.json")["article"]["en"]["text"]
             self.assertFalse(valid_writer(new, old))
 
     def test_inheritance_modules_compile(self):
