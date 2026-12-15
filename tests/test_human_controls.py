@@ -19,7 +19,7 @@ class Calibration(unittest.TestCase):
 
     def test_orientation(self):
         def row(i,g):
-            return dict(lang="ru",source_id=str(i),origin="generated" if g else "human",quintile=i%5+1,
+            return dict(lang="ru",source_id=str(i),tokens=100+i,origin="generated" if g else "human",quintile=i%5+1,
                         shuffle=.01*(1+(i+g*3)%7),tts=.071*(i*2-g),perturbation=.0007*(i+3*g+1))
         sides = [[row(i,g) for i in range(13)] for g in (0,1)]
         rows,w = scheme({FRESH:{"ru":sides}},"ru","swap",FRESH,9)
@@ -32,7 +32,7 @@ class Calibration(unittest.TestCase):
                 self.assertAlmostEqual(arr[i],expected[key],places=11)
 
     def test_disjoint_literal(self):
-        people = [dict(lang="en",source_id=str(i),origin="human",quintile=i%5+1,
+        people = [dict(lang="en",source_id=str(i),tokens=100+i,origin="human",quintile=i%5+1,
                        shuffle=.003*(1+i%7),tts=.073*i,perturbation=.0036*(i+5)) for i in range(35)]
         rows = people+[dict(r,origin="generated") for r in people]
         weights = split_weights(people,np.random.default_rng(41),7,3)
