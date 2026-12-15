@@ -60,3 +60,19 @@ Repeat the baseline execution block with each MODE and RUN. For the common analy
 "$PY" -B -m research_protocol.joint_support "$ROOT" discovery-44-v1 "$A" "$B" "$C"
 "$PY" -B -m research_protocol.cue_transfer "$ROOT" discovery-44 "$A" "$B" "$C"
 ```
+
+## Reading design for V42–44
+
+Study `discovery-reading-44-v1` is separate from the generation and metric outputs. After all three cohorts are closed, use the unchanged bilingual rubric in purpose.json, the original reader configuration and both text orders for **every** accepted article before measurement attrition. Reconstruct the actual payloads and bind the plan to every attempted parent, first-stage check and both texts via `prospective.audit`. In each of ten assigned strata, six start with each order, determined before handling missing articles by sorting the digest of the study ID, "order" and the source ID. The same choice applies across arms. Interleave both orientations and conditions by an independent digest of study ID, run, source and orientation. The reader sees just the full anonymous pair. At most 720 readings with the shared concurrency limit of 20, no retries based on output content. Hold the original transport records. A final audit requires the verified parent archives.
+
+On the shared six readings, count 0, 1 or 2 positive judgments per method for the narrow subject, subject and compatible purpose together, possible gaps in reported observations on each side, and unknown gap. Use exact source quotations of 5–18 whitespace tokens for the strict outcome. Also retain valid quotations regardless of length, schema-conformant answers and standalone categorical votes as separate sensitivity analyses. For each arm report the 2×2 orientation table ordered as (H first, G first) = 00, 01, 10, 11. For each pair of methods also report all four available readings and worst-case bounds for missing decisions on all assigned sources. Votes are correlated within sources. Sign tests use differences of the two totals per source and are exploratory. This is a same-family automated reader. Neither an unverified vote nor a quoted substring authenticates a factual claim.
+
+```sh
+"$PY" -B -m unittest discover -s tests -p test_discovery_reading.py
+"$PY" -B -m research_protocol.discovery_reading "$ROOT" check --mode discovery-base
+"$PY" -B -m research_protocol.discovery_reading "$ROOT" prepare
+"$PY" -B -u -m research_protocol.discovery_reading "$ROOT" read
+"$PY" -B -m research_protocol.discovery_reading "$ROOT" final
+```
+
+Only `read` may contact the configured model. `report` reconstructs and seals the reading analysis from existing responses. Run `final` after the three prospective archive checks. It repeats that reconstruction offline and links the archive evidence.
