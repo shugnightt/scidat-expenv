@@ -5,6 +5,7 @@ from unittest.mock import patch
 
 import numpy as np
 from research_protocol import language_grid as lg
+from research_protocol import language_coverage as lc
 
 
 class LanguageGrid(unittest.TestCase):
@@ -34,6 +35,8 @@ class LanguageGrid(unittest.TestCase):
         with tempfile.TemporaryDirectory() as name, patch.object(lg,'REPEATS',18), patch.object(lg,'load',fake):
             result=lg.evaluate(Path(name),Path(name),'test',spec,spec)
             self.assertEqual(len(result['cells']),9)
+            audit=lc.audit(Path(name),dict(blocks=dict(test=result),repeats=18))
+            self.assertEqual(len(audit['test']),9)
             with np.load(Path(name)/"test.npz") as snapshot:
                 draws=dict(snapshot)
             roster=lg.read(Path(name)/"test-roster.json")["parents"]
@@ -56,6 +59,13 @@ class LanguageGrid(unittest.TestCase):
         duplicate=[dict(p,duplicate_group='dup') for p in self.parents]
         with self.assertRaises(ValueError):
             lg.restrict(duplicate,duplicate)
+
+    def test_release_diagonal(self):
+        data={k:{(r['source_id'],r['origin']):r for r in v} for k,v in self.rows.items()}
+        meta={'releases':{k:dict(RU=[10],EN=[10],ALL=lg.native(v)) for k,v in self.rows.items()}}
+        result,roster=lc.row('b',data,dict.fromkeys(data,self.parents),meta)
+        self.assertEqual(len(roster['b']),20)
+        self.assertEqual(len(result),3)
 
     def test_ownership(self):
         spec=dict(names=list(self.rows),parents=self.parents,base='a',signature='sig')
