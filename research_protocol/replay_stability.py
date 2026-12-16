@@ -19,7 +19,7 @@ from .replay_catalog import version
 from .uncertainty import QUANT, SCORES
 
 VERSION = "replay-stability-16-v1"
-KEYS = ("v42", "v02", "v44", "v10", "v19", "v11")
+KEYS = ("v42", "v02", "v44", "v10", "v19", "v19b", "v11")
 BASES = tuple(map(version, KEYS[:2]))
 MODES = {"own": 4, "fixed": 0, "adaptive": 3}
 TOL = 1e-12

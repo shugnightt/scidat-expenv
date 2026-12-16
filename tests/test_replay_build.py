@@ -12,6 +12,7 @@ from uuid import uuid4
 from research_protocol.replay_build import ROOT, configure
 from research_protocol.replay_catalog import pair_for, series
 from research_protocol.replay_context import _NEED
+from research_protocol.replay_middle import REVISED
 if __package__:
     from .test_replay_middle import fixture
     from .test_replay_retry import Script
@@ -30,7 +31,7 @@ class InstalledTest(unittest.TestCase):
         self.assertFalse({f"v{i:02}" for i in range(1, 60)} - labels)
 
     def test_render_and_replay(self):
-        for key in series()[0]:
+        for key in (*series()[0], *REVISED):
             if key in _NEED:  # Parent-dependent inputs have separate fixture tests.
                 continue
             with self.subTest(key=key), tempfile.TemporaryDirectory() as temp:
@@ -54,6 +55,9 @@ class InstalledTest(unittest.TestCase):
             runner = import_module(name + ".runner")
             for lang in ("ru", "en"):
                 h, s = fixture(lang)
+                if key in REVISED:
+                    for label in ("Содержание", "Профиль", "Content", "Profile"):
+                        s = s.replace(label + ":", "**" + label + "**")
                 source = dict(lang=lang, text=h, source_id="example")
                 replies = [s] if pair["kind"] == "summary" else []
                 if key == "v57":

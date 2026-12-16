@@ -50,7 +50,24 @@ def series():
 
 
 def pair_for(key):
-    arm = series()[0][key]
+    original = replay_middle.REVISED.get(key, key)
+    arm = series()[0][original]
+    if original != key:
+        format_only = {
+            "ru": ("Начните ответ с «Содержание:», затем один раз поставьте «Профиль:». "
+                   "Напишите эти две метки простым текстом, без выделения и разделительных линий."),
+            "en": ("Start with “Content:” and then write “Profile:” once. "
+                   "Use the two plain labels in that order, without emphasis or horizontal rules."),
+        }
+        # Several methods share their first-stage template. Keep every
+        # historical entry and all second-stage instructions byte-identical.
+        arm = deepcopy(arm)
+        edge = "\n\n---\n{text}"
+        for lang, form in arm["summary"].items():
+            if not form["text"].endswith(edge):
+                raise ValueError("Missing summary boundary")
+            form["text"] = form["text"][:-len(edge)] + "\n\n" + format_only[lang] + edge
+        arm["note"] += " Revision b: explicit field order and canonical decorated labels."
     if key != "v57":
         arm = dict(arm, mode="rewrite" if arm["kind"] == "direct" else "commission")
     return dict(arm, id=version(key), key=key)

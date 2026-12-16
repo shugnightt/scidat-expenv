@@ -129,6 +129,7 @@ ARMS = {
                 "Extractive hybrid. Notes guide sentence selection. The writer sees excerpts and profile."),
 }
 ALIASES = {"v18": "v17"}  # Parser-only change. The replay uses one shared admission policy.
+REVISED = {k + "b": k for k in ARMS}
 COMBOS = {"v21": ("v19", "v10"), "v22": ("v19", "v10"), "v23": ("v19", "v11"),
           "v27": ("v19", "v11"), "v28": ("v19", "v10")}  # V28 was a plan.
 
@@ -297,7 +298,7 @@ def _extract(matches, sentences, profile, lang, limit):
     return _compose([chosen[i] for i in sorted(chosen)], profile, lang)
 
 
-def transform(key, stage, source, summary, *, language):
+def transform(key, stage, source, summary, *, language, revised=False):
     """Construct {text} without editing the saved S, H or writer output."""
     key = ALIASES.get(key, key)
     if key not in ARMS or language not in ("ru", "en"):
@@ -308,6 +309,13 @@ def transform(key, stage, source, summary, *, language):
         raise ValueError("Expected a second-stage brief")
     source = " ".join(source.split())
     summary = " ".join(summary.split())
+    if revised:
+        from .replay_fields import canonical_brief
+        # Preserve the length check on the actual response as well as on
+        # the rendering. Never rewrite the attempt or the accepted brief.
+        if len(summary) > len(source) // 2:
+            raise InvalidBrief("brief_over_half")
+        summary = canonical_brief(summary, language)
     parts, profile = _split(summary)
     limit = len(source) // 2
     sentences = _BOUNDARY.split(source)

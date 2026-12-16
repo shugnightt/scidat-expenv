@@ -49,22 +49,25 @@ def messages_for(template, stage, source, summary):
                   source_length=len(h), words=len(h.split()))
     if key in replay_early.ARMS:
         params = replay_early.parameters(key, lang, stage, params, h)
-    if key in replay_middle.ARMS:
-        params = replay_middle.parameters(key, lang, stage, params)
-        params["text"] = replay_middle.transform(key, stage, h, summary, language=lang)
+    method = replay_middle.REVISED.get(key, key)
+    if method in replay_middle.ARMS:
+        params = replay_middle.parameters(method, lang, stage, params)
+        params["text"] = replay_middle.transform(method, stage, h, summary, language=lang,
+                                                 revised=method != key)
     prefix = [{"role": "system", "content": form["system"]}] if form["system"] else []
     return prefix + [{"role": "user", "content": form["text"].format(**params)}]
 
 
 def additional_reason(stage, response, source):
     key, text = active()["key"], response["normalized"]
-    if stage == "article" and "◇" in text and key in (
+    method = replay_middle.REVISED.get(key, key)
+    if stage == "article" and "◇" in text and method in (
             "v13", "v15", "v16", *replay_middle.ARMS):
         return "article_internal_separator"
-    if stage == "summary" and key in replay_middle.ARMS:
+    if stage == "summary" and method in replay_middle.ARMS:
         try:
-            replay_middle.transform(key, "article", source["text"], text,
-                                    language=source["lang"])
+            replay_middle.transform(method, "article", source["text"], text,
+                                    language=source["lang"], revised=method != key)
         except replay_middle.InvalidBrief as e:
             return "summary_" + str(e)
     return None

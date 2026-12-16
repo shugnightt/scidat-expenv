@@ -48,7 +48,7 @@ def configure(checkout, pair):
     if key == "v57":
         replay_serial.install(checkout)
     else:
-        for mod in ("replay_early", "replay_middle"):
+        for mod in ("replay_early", "replay_middle", "replay_fields"):
             shutil.copyfile(MODULE / (mod + ".py"), gen / (mod + ".py"))
         if "context_sha256" in pair:
             shutil.copyfile(MODULE / "replay_context.py", gen / "replay_context.py")
