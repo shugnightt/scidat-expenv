@@ -16,11 +16,11 @@ ID = "crossed-segment-measurements-v1"
 METRICS = ("kl_tts","abs_delta","kl_shuffle","wasserstein","delta","forward","reverse")
 
 
-def evaluate(h,g,cuts):
+def evaluate(h,g,cuts,*,available_delta=False):
     """Retain the original IDs even for the crossed measurements."""
     rows = h+g
     totals = statistics(rows)
-    check = scalar(rows)
+    check = scalar(rows,available_delta=available_delta)
     ensure(all(same(totals[k],check[k]) for k in ("kl_tts","forward","reverse","delta",
                                                     "kl_shuffle","wasserstein")), "Scalar disagreement")
     levels = [[r["tts"] for r in population] for population in (h,g)]
@@ -51,7 +51,7 @@ def decompose(values):
     return report
 
 
-def analyze(groups,cuts):
+def analyze(groups,cuts,*,available_delta=False):
     sides = [{label:[r for r in group if r["origin"]==label] for label in ("human","generated")}
              for group in groups]
     def inventory(items):
@@ -69,12 +69,13 @@ def analyze(groups,cuts):
             v = np.asarray([abs(h[i][key]-ref[i][key]) for i in h])
             d[key] = dict(mean=float(v.mean()),maximum=float(v.max()),different=int(sum(v>1e-10)))
         differences.append(d)
-    matrix = [[evaluate(a["human"],b["generated"],cuts) for b in sides] for a in sides]
+    matrix = [[evaluate(a["human"],b["generated"],cuts,available_delta=available_delta) for b in sides] for a in sides]
     values = [[[pair[k] for k in METRICS] for pair in line] for line in matrix]
     return dict(h=differences,cells=matrix,contrasts=decompose(values))
 
 
-def report(root,grid):
+def report(root,grid,*,available_delta=False):
+    ensure(not available_delta or grid.startswith("available-delta-"),"Diagnostic ID required")
     dest = root/"assessment/paired-grid"/identifier(grid)
     roster = read(dest/"roster.json")
     names = roster["names"]
@@ -93,8 +94,8 @@ def report(root,grid):
                doc["draws_sha256"]==filehash(path/"draws.npz"),"Grid or inputs changed")
         ids = set(doc["parents"])
         groups = [[r for r in rows if r["pair_id"] in ids] for rows,_ in inputs]
-        verify_group(groups,chosen,"segments",spec["signature"])
-        info = analyze(groups,np.asarray(doc["edges"]))
+        verify_group(groups,chosen,"segments",spec["signature"],available_delta=available_delta)
+        info = analyze(groups,np.asarray(doc["edges"]),available_delta=available_delta)
         for j,name in enumerate(names):
             old = doc["arms"][name]
             cell = info["cells"][j][j]

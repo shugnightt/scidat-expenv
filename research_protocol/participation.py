@@ -23,11 +23,17 @@ VERSION = "parent-coverage-v1"
 SIDES = ("human", "generated")
 
 
-def arm(root, name, reference, reader=documents):
+def arm(root, name, reference, reader=documents, serial_supplement=False):
     """Use actual releases, not a reconstruction of segments from character counts."""
     tag = name + "-gt5000-sat-v1"
     directory = root / "lab/exports/segments" / tag
-    with open_parent(root / "lab/exports" / (name+".zip")) as parent:
+    source = root / "lab/exports" / (name+".zip")
+    if serial_supplement:
+        from .serial import NAME
+        from .serial_release import certified
+        if name == NAME:
+            source = certified(root, name)
+    with open_parent(source) as parent:
         ensure(parent.run_id == name and not parent.conditions["synthetic"], "Unexpected parent")
         docs = reader(parent)
         release = verify_release(directory, parent, docs, expected_id=tag)
@@ -113,14 +119,14 @@ def compare(first, second, weights):
                 uncertainty_segments=bands(weights @ (b-a)))
 
 
-def compute(root, names, reader=documents):
+def compute(root, names, reader=documents, serial_supplement=False):
     chosen, spec = members(root, names)
     refs = spec["arms"]
     ensure(len({v["input"] for v in refs.values()})==1, "Different assigned panels")
     common = {p["source_id"] for p in chosen}
     data, inputs = {}, {}
     for name in names:
-        data[name],inputs[name] = arm(root,name,refs[name],reader)
+        data[name],inputs[name] = arm(root,name,refs[name],reader,serial_supplement)
     roster = data[names[0]]
     ensure(all(set(x)==set(roster) for x in data.values()), "Assigned set changed")
     for i in roster:
@@ -156,10 +162,12 @@ if __name__=="__main__":
     parser.add_argument("root",type=Path)
     parser.add_argument("study")
     parser.add_argument("names",nargs="+",type=identifier)
+    parser.add_argument("--serial-supplement", action="store_true",
+                        help="Bind V57 segments to the certified opening-journal supplement")
     args = parser.parse_args()
     base = args.root.resolve(strict=True)
     ensure(len(set(args.names))==len(args.names)>=2, "Distinct arms required")
     os.umask(0o077)
     target = base/"assessment"/VERSION/identifier(args.study)
     with lock(target/".lock"):
-        seal(target/"summary.json", compute(base,args.names))
+        seal(target/"summary.json", compute(base,args.names,serial_supplement=args.serial_supplement))

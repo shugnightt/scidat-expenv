@@ -61,15 +61,21 @@ def members(root, names):
     return chosen, dict(arms=roster, intersection=rows, signature=signature.pop())
 
 
-def verify_group(samples, parents, fmt, signature):
+def verify_group(samples, parents, fmt, signature, *, available_delta=False):
+    ensure(not available_delta or fmt == "segments", "Only the segment diagnostic allows missing shifts")
     ref = None
     ids = {p["source_id"]: p for p in parents}
     for rows in samples:
         ensure(rows and all(r["lang"] == ids[r["pair_id"]]["lang"] and
                             r["quintile"] == ids[r["pair_id"]]["quintile"] and
                             r["measurement_signature"] == signature for r in rows), "Bad join")
-        ensure(all(r.get(k) is not None and math.isfinite(r[k]) for r in rows
-                   for k in ("tts", "perturbation", "shuffle")), "Report partial coverage separately")
+        for r in rows:
+            for k in ("tts", "perturbation", "shuffle"):
+                if (available_delta and k == "perturbation" and r[k] is None and
+                        r["origin"] == "generated" and
+                        r["reason"] == "perturbation:no_eligible_dictionary_positions"):
+                    continue
+                ensure(r.get(k) is not None and math.isfinite(r[k]), "Report partial coverage separately")
         key = lambda r: (r["pair_id"], r["ordinal"], r["origin"])
         ensure(len(rows) == len({key(r) for r in rows}), "Duplicate ordinal")
         h = {key(r): r for r in rows if r["origin"] == "human"}
@@ -145,7 +151,9 @@ def paired_shuffle(rows):
     return max(0., math.fsum(p * np.log(p/q)))
 
 
-def score(root, names, parents, fmt, scope, dest, sig, replay=None):
+def score(root, names, parents, fmt, scope, dest, sig, replay=None, *, available_delta=False):
+    if available_delta:
+        ensure(replay is None and dest.name.startswith("available-delta-"), "Use a separate diagnostic ID")
     rows, inputs = [], {}
     chosen = [r for r in parents if scope == "ALL" or r["lang"].upper() == scope]
     index = {r["source_id"]: i for i, r in enumerate(chosen)}
@@ -153,11 +161,14 @@ def score(root, names, parents, fmt, scope, dest, sig, replay=None):
         records, src = load(root / "assessment" / name / fmt)
         rows.append([x for x in records if x["pair_id"] in index])
         inputs[name] = src["observations_sha256"]
-    verify_group(rows, chosen, fmt, sig)
+    verify_group(rows, chosen, fmt, sig, available_delta=available_delta)
     counts = draws_for(chosen, REPEATS, BOOTSTRAP_SEED)
     summary = dict(names=names, fmt=fmt, scope=scope, parents=list(index), seed=BOOTSTRAP_SEED,
                    repeats=REPEATS, arms={}, changes={}, inputs=inputs, signature=sig,
                    paired_grid_sha256=filehash(Path(__file__)))
+    if available_delta:
+        summary["missing_perturbation"] = {name:[r["source_id"] for r in group if r["perturbation"] is None]
+                                           for name,group in zip(names,rows,strict=True)}
     saved = None
     if replay:
         src = root / "assessment/uncertainty" / identifier(replay) / fmt / scope
@@ -184,7 +195,7 @@ def score(root, names, parents, fmt, scope, dest, sig, replay=None):
             samples = {k: saved[f"{j}_{k}"] for k in ("delta", "abs_delta", "kl_shuffle", "wasserstein")}
         else:
             point, samples = compute(group, counts[:, links])
-        raw = scalar(group)
+        raw = scalar(group, available_delta=available_delta)
         ensure(all(same(point[k], raw[k]) for k in ("delta", "kl_tts", "kl_shuffle", "wasserstein",
                                                       "forward", "reverse")), "Scalar disagreement")
         x, y = [s[0] for s in sides]

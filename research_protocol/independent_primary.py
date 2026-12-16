@@ -89,9 +89,10 @@ def kl(p, q):
     return math.fsum(x * math.log(x/y) for x, y in zip(p, q, strict=True))
 
 
-def scalar(rows):
+def scalar(rows, *, available_delta=False):
     for k in ("tts", "shuffle", "perturbation"):
-        ensure(all(r[k] is not None and math.isfinite(r[k]) for r in rows), "Incomplete data: "+k)
+        ensure(all((available_delta and k == "perturbation" and r[k] is None) or
+                   (r[k] is not None and math.isfinite(r[k])) for r in rows), "Incomplete data: "+k)
     groups = {o: [r for r in rows if r["origin"] == o] for o in SIDES}
     vh, vg = [[r["tts"] for r in groups[o]] for o in SIDES]
     lo, hi = min(vh + vg), max(vh + vg)
@@ -102,7 +103,8 @@ def scalar(rows):
         return [(count[i] + .5)/(len(v)+6) for i in range(12)]
     p, q = map(hist, [vh, vg])
     forward, reverse = kl(p,q), kl(q,p)
-    h, g = [statistics.fmean(r["perturbation"] for r in groups[o]) for o in SIDES]
+    h, g = [statistics.fmean(r["perturbation"] for r in groups[o] if r["perturbation"] is not None)
+            for o in SIDES]
     order_mass = {o: [] for o in SIDES}
     for lang in ("en", "ru"):
         candidates = {o: [r for r in groups[o] if r["lang"] == lang] for o in SIDES}
@@ -126,7 +128,7 @@ def scalar(rows):
         pieces.append((y-x)*abs(a/len(vh)-b/len(vg)))
     auc = {}
     for key in ("tts", "perturbation", "shuffle", "tokens"):
-        left, right = [[r[key] for r in groups[o]] for o in SIDES]
+        left, right = [[r[key] for r in groups[o] if r[key] is not None] for o in SIDES]
         auc[key] = math.fsum((x>y) + .5*(x==y) for x in right for y in left) / (len(left)*len(right))
     return dict(kl_tts=abs(forward-reverse), forward=forward, reverse=reverse, delta=math.log(h/g),
                 kl_shuffle=score, wasserstein=math.fsum(pieces), auc_greater=auc)
