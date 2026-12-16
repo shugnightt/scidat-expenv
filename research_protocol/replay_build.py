@@ -14,6 +14,24 @@ ROOT = Path(__file__).resolve().parents[1]
 MODULE = Path(__file__).resolve().parent
 
 
+def cache_identical_humans(checkout):
+    gen = checkout / "generation"
+    shutil.copyfile(MODULE / "source_cache.py", gen / "study_sources.py")
+    shutil.copyfile(MODULE / "replay_reuse.py", gen / "study_reuse.py")
+    base.edit(gen / "study_sources.py", '"iter002-continuation60-v1"', '"replay16-v42-80-v1"')
+    base.edit(gen / "study_sources.py", '"iter034b-commission60-v1"', '"replay16-v02-80-v1"')
+    base.edit(gen / "study_sources.py",
+              '    # Some first-pass records may already have been copied from the original strict arm.\n'
+              '    # There is no shared checkpoint between that arm and the independent V2 control.\n', '')
+    it = checkout / "pipeline/iteration.py"
+    base.edit(it, "from generation.runner import generate",
+              "from generation.runner import generate\n"
+              "from generation.study_reuse import previous_for_sources, verify_human")
+    base.edit(it, "synthetic=args.synthetic, previous=parent)",
+              "synthetic=args.synthetic, previous=previous_for_sources(result, parent, args.synthetic))\n"
+              "                            verify_human(result, records)")
+
+
 def configure(checkout, pair):
     key, direct = pair["key"], pair["kind"] == "direct"
     gen = checkout / "generation"
@@ -77,6 +95,8 @@ def reason(stage, response, source, screen):
               '''                        import fcntl
                         with (Path.home() / ".scidat-replay16-gpu.lock").open("a") as gpu, span("pipeline.measure"):
                             fcntl.flock(gpu.fileno(), fcntl.LOCK_EX)''')
+    if key not in {"v42", "v02", "v44"}:
+        cache_identical_humans(checkout)
     for folder in (gen, checkout / "pipeline", checkout / "transforms"):
         for path in folder.glob("*.py"):
             compile(path.read_text(encoding="utf-8"), str(path), "exec")
