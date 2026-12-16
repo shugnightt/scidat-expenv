@@ -8,7 +8,7 @@ import sys
 
 from pipeline.io import filehash, read, save
 from . import materialize as base, replay_input, replay_retry, replay_serial
-from .replay_catalog import pair_for, version
+from generation.records import digest
 
 ROOT = Path(__file__).resolve().parents[1]
 MODULE = Path(__file__).resolve().parent
@@ -87,6 +87,8 @@ def git(path, *args, env=None):
 
 
 def prepare(root, key):
+    # The historical inventory uses its own validator in the clean source checkout.
+    from .replay_catalog import pair_for, version
     replay_input.verify(root)
     pair, name = pair_for(key), version(key)
     dst = root / "code" / name
@@ -112,21 +114,20 @@ def prepare(root, key):
     for path in (".runtime", ".env"):
         (dst / path).symlink_to((root / "release-validation" / path).resolve(strict=True))
     subprocess.run([sys.executable, "-B", "-m", "research_protocol.replay_build",
-                    str(root), key, "--verify"], cwd=dst, check=True)
+                    str(root), key, "--verify", digest(pair)], cwd=dst, check=True)
     save(receipt, dict(arm=key, source=ref, run_id=name, indexed=True,
                        git_head=git(dst, "rev-parse", "HEAD"), pair=filehash(dst / "prompts/pair.json"),
                        profile=filehash(dst / "profiles/final.json")))
     return dst
 
 
-def verify(root, key):
+def verify(root, key, fingerprint):
     from generation.protocol import request, settings, validate_pair
     from generation.limits import effective
     from pipeline.iteration import sources_from
     pair = read(ROOT / "prompts/pair.json")
     validate_pair(pair)
-    expected = pair_for(key)
-    if {k: v for k, v in pair.items() if k != "context_sha256"} != expected:
+    if pair["key"] != key or digest(pair) != fingerprint:
         raise ValueError("Unregistered prompt change")
     cfg = settings({})
     if (cfg["concurrency"] != 20 or effective(cfg)["idle_seconds"] != 60
@@ -145,7 +146,11 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("root", type=Path)
     parser.add_argument("key")
-    parser.add_argument("--verify", action="store_true")
+    parser.add_argument("--verify", metavar="PAIR_SHA256")
     args = parser.parse_args()
     os.umask(0o077)
-    (verify if args.verify else prepare)(args.root.resolve(strict=True), args.key)
+    root = args.root.resolve(strict=True)
+    if args.verify:
+        verify(root, args.key, args.verify)
+    else:
+        prepare(root, args.key)
