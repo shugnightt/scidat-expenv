@@ -101,6 +101,9 @@ class ReplayAuditTests(unittest.TestCase):
         # is deliberately incompatible with imports of the full replay catalog.
         with _fixture("v57") as data:
             checkout = Path(data[1].__file__).resolve().parents[1]
+            # Linux reports only the first absent path component. Create the
+            # parent to make the intentionally missing panel unambiguous.
+            (checkout.parents[1] / "datasets").mkdir(exist_ok=True)
             local = checkout / "research_protocol"
             local.mkdir()
             for path in ("__init__.py", "replay_input.py", "fresh_input.py"):
