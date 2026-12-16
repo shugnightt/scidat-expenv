@@ -117,7 +117,8 @@ def check(root):
     _check(frozen["pair"]["id"] == ORIGINAL and frozen["synthetic"] is False
            and frozen["sources"] == source_inventory(sources))
     report = inspect(sources, folder, digest(frozen))
-    _check(report["documents"]["answers"] == 66 and report["documents"]["documents_with_attempts"] == 20
+    _check(report["documents"]["answers"] == 66 and report["documents"]["documents_with_attempts"] == 26
+           and report["documents"]["documents_with_answers"] == 22
            and report["documents"]["original_valid"] == 6)
     return report
 

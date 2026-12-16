@@ -75,20 +75,26 @@ def call(log, cwd, *args):
                                 stdin=subprocess.DEVNULL, stdout=output, stderr=subprocess.STDOUT)
 
 
-def run_one(root, key, log):
+def check_checkout(root, key):
     name = version(key)
     dst = root / "code" / name
-    if not dst.exists():
-        dst = prepare(root, key)
     code = read(root / "checks" / (name + "-code.json"))
-    if (code["git_head"] != git(dst, "rev-parse", "HEAD") or code["arm"] != key
+    if (code["run_id"] != name or code["git_head"] != git(dst, "rev-parse", "HEAD") or code["arm"] != key
             or code["profile"] != filehash(dst / "profiles/final.json")
             or code["pair"] != filehash(dst / "prompts/pair.json")
             or git(dst, "status", "--porcelain", "--untracked-files=no")
             or {k:v for k,v in read(dst / "prompts/pair.json").items()
                 if k != "context_sha256"} != pair_for(key)):
         raise ValueError("Private checkout changed")
-    if (root / "lab/runs" / name).exists():
+    return dst
+
+
+def run_one(root, key, log, *, resume=False):
+    name = version(key)
+    if not (root / "code" / name).exists() and not resume:
+        prepare(root, key)
+    dst = check_checkout(root, key)
+    if (root / "lab/runs" / name).exists() != resume:
         raise ValueError("Existing task needs explicit recovery")
     return call(log, dst, "run.py", "start", "--dataset", root / "datasets" / replay_input.PANEL,
                 "--workspace", root / "lab", "--run", name, "--config", "profiles/final.json", "--foreground")
@@ -101,14 +107,16 @@ def classify_failure(session):
     return "stopped"
 
 
-def launch(root):
+def launch(root, *, takeover=None):
     folder = root / "replay16"
-    work = folder / "batch-v1"
+    work = folder / ("batch-v1" if takeover is None else "batch-v2")
     work.mkdir(parents=True, exist_ok=True)
     os.environ["SCIDAT_PARENT_WORKSPACE"] = str(root / "lab")
     with lock(folder / "queue.lock"):
+        if takeover is None and (folder / "batch-v2/handoff.json").is_file():
+            raise RuntimeError("The original queue was transferred")
         replay_input.verify(root)
-        plan = registration()
+        plan = registration() if takeover is None else takeover.plan
         plan.update(manifest=filehash(root / "datasets" / replay_input.PANEL / "manifest.json"),
                     source=git(ROOT, "rev-parse", "HEAD"))
         frozen = work / "plan.json"
@@ -118,18 +126,26 @@ def launch(root):
         else:
             save(frozen, plan)
         status_path = work / "status.json"
+        if takeover is not None and not status_path.exists():
+            save(status_path, dict(updated=now(), stages=takeover.stages))
         stages = read(status_path)["stages"] if status_path.exists() else {}
         first = folder / "v42.log"
         if not first.is_file():
             raise ValueError("Expected the separately started anchor")
         stages.setdefault("v42", "anchor")
-        jobs = {}
+        jobs = {} if takeover is None else takeover.jobs
+        order = ORDER if takeover is None else plan["order"]
         index = None
         published = ()
         def mark(k, stage):
             stages[k] = stage
             save(status_path, dict(updated=now(), stages=stages))
             record_event(work, k, stage)
+        def verify_pin(k):
+            if takeover is not None:
+                path = root / "checks" / (version(k) + "-code.json")
+                if plan["checkouts"][k] != filehash(path):
+                    raise ValueError("Materialized checkout receipt changed")
         while True:
             busy = False
             for key, stage in list(stages.items()):
@@ -160,7 +176,16 @@ def launch(root):
                     elif jobs[key].poll() is not None:
                         p = jobs.pop(key)
                         if p.returncode:
-                            mark(key, classify_failure(state(root, key)) if stage == "running" else "stopped")
+                            failure = classify_failure(state(root, key)) if stage == "running" else "stopped"
+                            if takeover is not None and stage == "running" and failure == "stopped":
+                                from .replay_recovery import can_resume
+                                if can_resume(root, key):
+                                    verify_pin(key)
+                                    record_event(work, key, "one_transport_resume")
+                                    jobs[key] = run_one(root, key, log, resume=True)
+                                    busy = True
+                                    continue
+                            mark(key, failure)
                         else:
                             mark(key, {"running":"assessing", "assessing":"auditing",
                                        "auditing":"complete"}[stage])
@@ -173,8 +198,8 @@ def launch(root):
             if "stopped" in stages.values():
                 raise RuntimeError("Technical stop. Inspect job logs before further launches")
             active = sum(s in ("anchor","running","assessing","auditing") for s in stages.values())
-            pending = [k for k in ORDER if k not in stages]
-            done = tuple(version(k) for k in ORDER if stages.get(k) == "complete")
+            pending = [k for k in order if k not in stages]
+            done = tuple(version(k) for k in order if stages.get(k) == "complete")
             if index is None and done and done != published:
                 index = call(work / "analysis.log", ROOT, "-m", "research_protocol.replay_analysis", root, *done)
                 published = done
@@ -191,6 +216,7 @@ def launch(root):
                 else:
                     if shutil.disk_usage(root).free < DISK_FLOOR:
                         raise RuntimeError("Reserve 30 GiB before starting another arm")
+                    verify_pin(key)
                     mark(key, "preparing")
                     jobs[key] = run_one(root, key, work / (key + ".log"))
                     mark(key, "running")

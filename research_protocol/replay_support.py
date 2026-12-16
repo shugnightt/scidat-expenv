@@ -70,13 +70,13 @@ def refresh(root):
     return snapshot
 
 
-def follow(root, pid):
+def follow(root, pid, *, reports_only=False):
     """Exit with the independent queue. Actual report builds only on new snapshots."""
     if pid < 2:
         raise ValueError("Missing scheduler PID")
     folder = validate(root)
     point = root / "assessment/replay-analysis-16-v1/latest.json"
-    previous, built = None, False
+    previous, built = None, reports_only
     with lock(folder / "supplement.lock"):
         while True:
             try:
@@ -102,14 +102,14 @@ def follow(root, pid):
 if __name__ == "__main__":
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("root", type=Path)
-    cli.add_argument("action", choices=("prebuild", "refresh", "follow"))
+    cli.add_argument("action", choices=("prebuild", "refresh", "follow", "reports"))
     cli.add_argument("--pid", type=int, default=0)
     args = cli.parse_args()
     os.umask(0o077)
     root = args.root.resolve(strict=True)
     os.environ["SCIDAT_PARENT_WORKSPACE"] = str(root / "lab")
-    if args.action == "follow":
-        follow(root, args.pid)
+    if args.action in ("follow", "reports"):
+        follow(root, args.pid, reports_only=args.action == "reports")
     elif args.action == "refresh":
         refresh(root)
     else:
