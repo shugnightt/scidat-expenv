@@ -1,0 +1,65 @@
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+import numpy as np
+from research_protocol import language_grid as lg
+
+
+class LanguageGrid(unittest.TestCase):
+    def setUp(self):
+        self.parents = []
+        self.rows = {k: [] for k in ('a','b','c')}
+        for l, lang in enumerate(('ru','en')):
+            for i in range(10):
+                sid = f"{lang}-{i}"
+                parent = dict(lang=lang,source_id=sid,quintile=i%5+1,sha256=sid,
+                              rank_sha256=sid,duplicate_group=sid,status="ok")
+                self.parents.append(parent)
+                for k, arm in enumerate(self.rows):
+                    for o in lg.ORIGINS:
+                        a = 0 if o=='human' else k+1
+                        self.rows[arm].append(dict(parent,pair_id=sid,origin=o,ordinal=0,
+                            tts=7.1 + (l*20 + i*i + a*i + .15*a)/24,
+                            shuffle=.01*(1+(i+2*l+a)**2/5),
+                            perturbation=(.01+l*.05)*(1+(a-i)/20),
+                            text_sha256=sid+str(a),measurement_signature='sig',
+                            mle=1,phd=2,tokens=50+i))
+
+    def test_grid(self):
+        spec=dict(names=list(self.rows),parents=self.parents,base='a',signature='sig')
+        def fake(path):
+            return self.rows[path.parent.name], {}
+        with tempfile.TemporaryDirectory() as name, patch.object(lg,'REPEATS',18), patch.object(lg,'load',fake):
+            result=lg.evaluate(Path(name),Path(name),'test',spec,spec)
+            self.assertEqual(len(result['cells']),9)
+            with np.load(Path(name)/"test.npz") as snapshot:
+                draws=dict(snapshot)
+            roster=lg.read(Path(name)/"test-roster.json")["parents"]
+            for k,cell in enumerate(result['cells']):
+                for ix in [0,5,11]:
+                    sample=[]
+                    for t,p in enumerate(roster):
+                        arm=cell[p["lang"]]
+                        for r in self.rows[arm]:
+                            if r["source_id"]==p["source_id"]:
+                                sample.extend(dict(r,occurrence=i) for i in range(draws["weights"][ix,t]))
+                    np.testing.assert_allclose(lg.native(sample)[1:],draws["values"][k,ix,[4,1,2]],atol=1.e-12)
+
+    def test_dominance_with_ties(self):
+        x=np.array([[[0,1,1]],[[0,1,1]],[[0,2,1]],[[2,0,1]]])
+        self.assertEqual(lg.frontier(x).ravel().tolist(),[True,True,False,True])
+
+    def test_balance(self):
+        self.assertEqual(len(lg.restrict(self.parents[3:],self.parents)),14)
+        duplicate=[dict(p,duplicate_group='dup') for p in self.parents]
+        with self.assertRaises(ValueError):
+            lg.restrict(duplicate,duplicate)
+
+    def test_ownership(self):
+        spec=dict(names=list(self.rows),parents=self.parents,base='a',signature='sig')
+        self.rows['c'][0]['shuffle']=1.1
+        with patch.object(lg,'load',lambda p:(self.rows[p.parent.name], {})):
+            with self.assertRaisesRegex(ValueError,'Human texts'):
+                lg.read_block(Path('.'),spec,self.parents,'ru')

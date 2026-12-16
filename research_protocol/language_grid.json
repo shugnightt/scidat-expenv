@@ -1,0 +1,58 @@
+{
+  "p60": {
+    "names": [
+      "iter002-continuation60-v1",
+      "iter034-commission60-v1",
+      "iter034b-commission60-v1",
+      "iter035b-plain-rewrite60-v1",
+      "iter037a-plain-max60-v1",
+      "iter037b-plain-low60-v1",
+      "night14-a-60-v1",
+      "night14-t70-60-v1",
+      "night14-p85-60-v1",
+      "night14-t115-60-v1",
+      "night14-b-60-v1",
+      "iter039-evidence60-v1",
+      "iter040-specialist-request60-v2",
+      "iter041-specialist-evidence60-v1"
+    ],
+    "base": "iter037b-plain-low60-v1",
+    "size": 60
+  },
+  "p120": {
+    "names": [
+      "iter042-plain120-v1",
+      "iter043-materials120-v1",
+      "iter044-task120-v1",
+      "iter045-open120-v2",
+      "iter046-linked120-v1",
+      "iter047-open-linked120-v1",
+      "iter048-author-repeat120-v1",
+      "iter049-context120-v1",
+      "iter050-extract120-v1",
+      "iter056-synthesis120-v1",
+      "iter057-serial120-v1"
+    ],
+    "base": "iter042-plain120-v1",
+    "size": 120
+  },
+  "p240": {
+    "names": [
+      "iter051-plain240-v2",
+      "iter052-colleague240-v1",
+      "iter053-outline240-v1",
+      "iter058-reference240-v1",
+      "iter059-refereed240-v1"
+    ],
+    "base": "iter051-plain240-v2",
+    "size": 240
+  },
+  "p260": {
+    "names": [
+      "iter002-control260-v1",
+      "iter038-plain260-v1"
+    ],
+    "base": "iter038-plain260-v1",
+    "size": 260
+  }
+}
