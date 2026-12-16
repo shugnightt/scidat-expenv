@@ -6,6 +6,7 @@ from unittest.mock import patch
 import numpy as np
 from research_protocol import language_grid as lg
 from research_protocol import language_coverage as lc
+from research_protocol import language_pairs as lp
 
 
 class LanguageGrid(unittest.TestCase):
@@ -49,6 +50,22 @@ class LanguageGrid(unittest.TestCase):
                             if r["source_id"]==p["source_id"]:
                                 sample.extend(dict(r,occurrence=i) for i in range(draws["weights"][ix,t]))
                     np.testing.assert_allclose(lg.native(sample)[1:],draws["values"][k,ix,[4,1,2]],atol=1.e-12)
+
+    def test_two_release_support(self):
+        names = ('a', 'b')
+        info = dict(signature='sig', arms={k:dict(observations=k) for k in names})
+        with tempfile.TemporaryDirectory() as name, patch.object(lg, 'REPEATS', 18), \
+                patch.object(lg, 'load', lambda path: (self.rows[path.parent.name], {})), \
+                patch.object(lg, 'members', return_value=(self.parents, info)):
+            args = Path(name), Path(name), 'pair', names, {k:k for k in names}
+            result = lp.evaluate(*args)
+            self.assertEqual(lp.evaluate(*args), result)
+            self.assertEqual(len(result['cells']), 4)
+            for i in (1, 2):
+                c = result['cells'][i]
+                self.assertGreater(c['shares']['between'], 0)
+                self.assertEqual(len(c['own']['bounds'][0]), 3)
+                self.assertEqual(c['fixed']['strict'], c['audit']['both_point'])
 
     def test_dominance_with_ties(self):
         x=np.array([[[0,1,1]],[[0,1,1]],[[0,2,1]],[[2,0,1]]])
