@@ -9,6 +9,7 @@ from measurement import engine
 from measurement.profiles import metric_profiles
 from pipeline.io import canonical, filehash, hexdigest, lock, read, save, write_bytes
 from research_protocol import supplementary_measure as runner
+from research_protocol import supplementary_idle as idle
 from research_reproduction import experiment
 from research_reproduction.sampling import select
 
@@ -76,6 +77,36 @@ class SupplementaryMeasureTest(unittest.TestCase):
                 self.assertEqual(self.execute(), 75)
             m.assert_not_called()
         self.assertFalse((self.run_dir / "measurement-status.json").exists())
+
+    def test_idle_guard(self):
+        root = self.run_dir.parent
+        batch = root / "replay16/batch-v3"
+        folder = root / "lab/runs/replay16-v04-80-v1"
+        save(batch / "status.json", {"stages":{"v04":"running"}})
+        with patch.object(idle.shutil, "disk_usage") as disk:
+            disk.return_value.free = 64 * 1024**3
+            self.assertFalse(idle.generation_window(root))
+            for done in (59, 60):
+                entry = dict(stage="generation", total=80, status="running", done=done,
+                             counters={"active_requests": 20})
+                write_bytes(folder / "progress.log", canonical(entry) + b"\n")
+                self.assertEqual(idle.generation_window(root), done < 60)
+            save(batch / "status.json", {"stages":{"v04":"stopped"}})
+            with self.assertRaises(RuntimeError):
+                idle.generation_window(root)
+
+    def test_prefill_yields_and_resumes(self):
+        cfg, manifest, method, profiles = frozen = self.fixture(small=True)
+        with patch.object(runner, "frozen", return_value=frozen), patch("run.runtime_environment"), \
+                patch.object(engine, "identity", return_value=method.copy()), contextlib.redirect_stderr(io.StringIO()):
+            checks = iter((True, False))
+            def execute(available):
+                return runner.execute(self.run_dir, self.anchor, self.shared,
+                                      prefill=lambda *a: idle.prefill(*a, available))
+            self.assertEqual(execute(lambda: next(checks)), 75)
+            self.assertFalse((self.run_dir / "measurement-status.json").exists())
+            self.assertEqual(execute(lambda: True), 0)
+            self.assertTrue(self.run_dir.with_suffix(".zip").is_file())
 
     def test_reject_modified_documents_method_and_seal(self):
         self.fixture()

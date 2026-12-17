@@ -20,6 +20,12 @@ class PreparationTests(unittest.TestCase):
         self.assertEqual(Counter(Counter(r["source_group_id"] for r in a).values()), {2: 500})
         n = Counter(r["generator"] for r in a if r["label"] == "machine")
         self.assertEqual(Counter(n.values()), {38: 7, 39: 6})
+        a[1]["text"] = "  "
+        audit = {}
+        b = prep.pan_groups(rows, 42, 500, audit)
+        self.assertEqual(audit["skipped_empty_at_draw"], 1)
+        self.assertEqual(Counter(r["generator"] for r in b if r["label"] == "machine"), n)
+        self.assertTrue(all(r["text"].strip() for r in b))
         with self.assertRaises(ValueError):
             prep.pan_groups(rows[:-1], 42, 500, {})
 

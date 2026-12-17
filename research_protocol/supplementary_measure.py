@@ -2,7 +2,7 @@
 
 Run with the deployed measurement checkout on PYTHONPATH. --check-only is read-only
 and does not touch CUDA. Exit 75 means the shared, nonblocking lock was occupied.
-Do not schedule in the gaps of an active replay dispatcher.
+During the active dispatcher use supplementary_idle.py, which adds a generation guard.
 """
 import argparse
 from collections import Counter
@@ -136,7 +136,7 @@ def render(run, result):
     save(provenance, {**read(provenance), "supplementary_runner_sha256": filehash(Path(__file__))})
 
 
-def execute(run, anchor, shared_lock, check_only=False):
+def execute(run, anchor, shared_lock, check_only=False, prefill=None):
     cfg, manifest, method, profiles = frozen(run, anchor)
     slug = manifest["dataset"]
     if check_only:
@@ -162,6 +162,8 @@ def execute(run, anchor, shared_lock, check_only=False):
                 state_file = run / "measurement-status.json"
                 state = read(state_file).get(slug, {}) if state_file.exists() else {}
                 if not state.get("shards"):
+                    if prefill is not None and not prefill(run, cfg, manifest):
+                        return 75
                     experiment.measure(run, cfg, [slug], FINAL)
                 # Never silently combine a fallback measurement of one metric with the full method.
                 raw_rows(run / "datasets" / slug, manifest, read(state_file)[slug])

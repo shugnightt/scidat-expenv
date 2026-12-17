@@ -52,9 +52,13 @@ def pan_groups(rows, seed, size, audit):
     order = sorted(groups, key=lambda x: digest([seed, "pan24", "source", x]))
     cycle = sorted(models, key=lambda x: digest([seed, "pan24", "model", x]))
     used, out = set(), []
+    skipped_empty = 0
     for group in order:
         model = cycle[(len(out) // 2) % len(cycle)]
         pair = [groups[group][k] for k in ("human", model)]
+        if any(not r["text"].strip() for r in pair):
+            skipped_empty += 1
+            continue
         hashes = {hexdigest(r["text"].encode()) for r in pair}
         if len(hashes) != 2 or hashes & used or any(len(labels[h]) != 1 for h in hashes):
             continue
@@ -64,13 +68,14 @@ def pan_groups(rows, seed, size, audit):
             break
     if len(out) != 2 * size:
         raise ValueError("Insufficient distinct PAN24 groups")
-    audit.update(source_groups=len(groups), selected_groups=size, model_cycle=cycle)
+    audit.update(source_groups=len(groups), selected_groups=size, model_cycle=cycle,
+                 skipped_empty_at_draw=skipped_empty)
     return out
 
 
 def draw(slug, root, cfg, work):
     audit = {}
-    rows = source.records(slug, root, audit=audit)
+    rows = source.records(slug, root, audit=audit, retain_pan_slots=slug == "pan24")
     if slug == "pan24":
         rows = pan_groups(rows, cfg["selection_seed"], cfg["per_class"], audit)
     chosen, stats, issues = sampling.select(rows, slug, dict(cfg, seed=cfg["selection_seed"]), work)
@@ -103,8 +108,9 @@ def freeze(root, reference, slug, seed):
             or ref["split"] != "test" or ref["per_class"] != 500
             or not ref["seed"] == ref["measurement"]["seed"] == ref["transforms"]["seed"] == 42):
         raise ValueError("Wrong deployment or reference configuration")
+    variant = "pan24-nonempty-v2" if slug == "pan24" else slug
     cfg = dict(ref, datasets=[slug], selection_seed=seed, split=SPLITS[slug],
-               protocol_id=f"{SCOPE}-{slug}-{seed}")
+               protocol_id=f"{SCOPE}-{variant}-{seed}")
     folder = root / "sources" / slug
     before = sampling.inventory(folder)
     if not before or folder.is_symlink() or any(p.is_symlink() for p in folder.rglob("*")):

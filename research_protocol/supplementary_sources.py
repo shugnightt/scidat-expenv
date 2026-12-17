@@ -232,7 +232,7 @@ def _dagpap22(root, audit):
 READERS = {"ghostbuster": _ghostbuster, "mgtbench": _mgtbench, "m4": _m4, "pan24": _pan24, "dagpap22": _dagpap22}
 
 
-def records(slug, root: Path, *, audit=None):
+def records(slug, root: Path, *, audit=None, retain_pan_slots=False):
     """Yield every admissible record, including same-text and same-group repeats."""
     if slug not in READERS:
         raise ValueError(f"Unsupported supplementary source: {slug}")
@@ -245,6 +245,9 @@ def records(slug, root: Path, *, audit=None):
             seen.add(row["id"])
             if not row["text"].strip():
                 counts["excluded_empty_text"] += 1
+                if slug == "pan24" and retain_pan_slots:
+                    # Check all original slots before the draw, even when a model emitted no text.
+                    yield row
                 continue
             counts[row["label"]] += 1
             yield row
