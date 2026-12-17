@@ -26,13 +26,24 @@ def classify(rows, roster, official):
         sid = r["source_id"]
         require(r["lang"] == roster[sid] and sid == r["pair_id"] and type(r["official"]) is bool,
                 "Invalid assignment")
+        # Reconstruct engine.measure's ordered reasons from the packed observation.
+        # No missing shuffle, failed window or unexplained null can be skipped.
+        require({"tts", "perturbation", "shuffle"} <= r.keys() and r["shuffle"] is not None,
+                "Missing primary measurement")
+        reasons = []
+        if r["tts"] is None:
+            require(type(r.get("tokens")) is int and 0 < r["tokens"] < 100 and r.get("windows") == 0,
+                    "Unverified short document")
+            reasons.append("tts:too_short")
+        if r["perturbation"] is None:
+            reasons.append("perturbation:no_eligible_dictionary_positions")
         if r["status"] == "invalid":
-            require(r["origin"] == "generated" and r["reason"] ==
-                    "perturbation:no_eligible_dictionary_positions" and r["perturbation"] is None
-                    and not r["official"], "Unexpected measurement failure")
+            require(r["origin"] == "generated" and not r["official"] and reasons
+                    and r["reason"] == "; ".join(reasons), "Unexpected measurement failure")
             invalid.add(sid)
         else:
-            require(r["status"] == "ok" and not r["reason"], "Unexpected observation status")
+            require(r["status"] == "ok" and not reasons and r["reason"] is None,
+                    "Unexpected observation status")
         if r["official"]:
             included[sid] += 1
     n = 40 - max(Counter(roster[sid] for sid in invalid).values(), default=0)

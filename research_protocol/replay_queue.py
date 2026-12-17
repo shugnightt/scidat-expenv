@@ -107,9 +107,11 @@ def classify_failure(session):
     return "stopped"
 
 
-def launch(root, *, takeover=None, recovery=False):
+def launch(root, *, takeover=None, recovery=False, resume_v3=False):
     folder = root / "replay16"
-    if recovery and takeover is None:
+    if resume_v3 and (not recovery or takeover is not None):
+        raise ValueError("Use the existing batch-v3 checkpoint only")
+    if recovery and takeover is None and not resume_v3:
         raise ValueError("Recovery requires a verified transfer")
     work = folder / ("batch-v3" if recovery else "batch-v1" if takeover is None else "batch-v2")
     work.mkdir(parents=True, exist_ok=True)
@@ -117,15 +119,20 @@ def launch(root, *, takeover=None, recovery=False):
     with lock(folder / "queue.lock"):
         if recovery:
             from .replay_continue import coverage_stage, verify_parent
-            verify_parent(root, takeover)
+            if resume_v3:
+                from .replay_checkpoint import inspect
+                takeover = inspect(root, record=True)
+            else:
+                verify_parent(root, takeover)
         elif (folder / "batch-v3/plan.json").exists():
             raise RuntimeError("The original queue was recovered")
         if takeover is None and (folder / "batch-v2/handoff.json").is_file():
             raise RuntimeError("The original queue was transferred")
         replay_input.verify(root)
         plan = registration() if takeover is None else takeover.plan
-        plan.update(manifest=filehash(root / "datasets" / replay_input.PANEL / "manifest.json"),
-                    source=git(ROOT, "rev-parse", "HEAD"))
+        if not resume_v3:
+            plan.update(manifest=filehash(root / "datasets" / replay_input.PANEL / "manifest.json"),
+                        source=git(ROOT, "rev-parse", "HEAD"))
         frozen = work / "plan.json"
         if frozen.exists():
             if digest(read(frozen)) != digest(plan):
