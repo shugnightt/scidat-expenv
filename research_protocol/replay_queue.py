@@ -107,12 +107,19 @@ def classify_failure(session):
     return "stopped"
 
 
-def launch(root, *, takeover=None):
+def launch(root, *, takeover=None, recovery=False):
     folder = root / "replay16"
-    work = folder / ("batch-v1" if takeover is None else "batch-v2")
+    if recovery and takeover is None:
+        raise ValueError("Recovery requires a verified transfer")
+    work = folder / ("batch-v3" if recovery else "batch-v1" if takeover is None else "batch-v2")
     work.mkdir(parents=True, exist_ok=True)
     os.environ["SCIDAT_PARENT_WORKSPACE"] = str(root / "lab")
     with lock(folder / "queue.lock"):
+        if recovery:
+            from .replay_continue import coverage_stage, verify_parent
+            verify_parent(root, takeover)
+        elif (folder / "batch-v3/plan.json").exists():
+            raise RuntimeError("The original queue was recovered")
         if takeover is None and (folder / "batch-v2/handoff.json").is_file():
             raise RuntimeError("The original queue was transferred")
         replay_input.verify(root)
@@ -187,8 +194,11 @@ def launch(root, *, takeover=None):
                                     continue
                             mark(key, failure)
                         else:
-                            mark(key, {"running":"assessing", "assessing":"auditing",
-                                       "auditing":"complete"}[stage])
+                            next_stage = {"running":"assessing", "assessing":"auditing",
+                                          "auditing":"complete"}[stage]
+                            if recovery and stage == "auditing":
+                                next_stage = coverage_stage(root, key)
+                            mark(key, next_stage)
                 if stages[key] in ("anchor", "running"):
                     busy |= not generation_done(root / "lab/runs" / name)
             if index is not None and index.poll() is not None:
@@ -210,7 +220,8 @@ def launch(root, *, takeover=None):
                 key = pending[0]
                 needs = set(_NEED.get(key, ()))
                 if needs - set(done):
-                    if any(version(k) in needs and stages.get(k) == "incomplete" for k in stages):
+                    if any(version(k) in needs and stages.get(k) in
+                           ("incomplete", "partial_coverage", "missing_parent") for k in stages):
                         mark(key, "missing_parent")
                         continue
                 else:
