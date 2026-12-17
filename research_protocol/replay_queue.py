@@ -107,8 +107,10 @@ def classify_failure(session):
     return "stopped"
 
 
-def launch(root, *, takeover=None, recovery=False, resume_v3=False):
+def launch(root, *, takeover=None, recovery=False, resume_v3=False, drain=False):
     folder = root / "replay16"
+    if drain and (not recovery or resume_v3 or takeover is None):
+        raise ValueError("A drain requires an existing batch-v3 transfer")
     if resume_v3 and (not recovery or takeover is not None):
         raise ValueError("Use the existing batch-v3 checkpoint only")
     if recovery and takeover is None and not resume_v3:
@@ -119,7 +121,10 @@ def launch(root, *, takeover=None, recovery=False, resume_v3=False):
     with lock(folder / "queue.lock"):
         if recovery:
             from .replay_continue import coverage_stage, verify_parent
-            if resume_v3:
+            if drain:
+                from .replay_pause import check_transfer
+                check_transfer(root, takeover)
+            elif resume_v3:
                 from .replay_checkpoint import inspect
                 takeover = inspect(root, record=True)
             else:
@@ -130,7 +135,7 @@ def launch(root, *, takeover=None, recovery=False, resume_v3=False):
             raise RuntimeError("The original queue was transferred")
         replay_input.verify(root)
         plan = registration() if takeover is None else takeover.plan
-        if not resume_v3:
+        if not (resume_v3 or drain):
             plan.update(manifest=filehash(root / "datasets" / replay_input.PANEL / "manifest.json"),
                         source=git(ROOT, "rev-parse", "HEAD"))
         frozen = work / "plan.json"
@@ -149,6 +154,10 @@ def launch(root, *, takeover=None, recovery=False, resume_v3=False):
         stages.setdefault("v42", "anchor")
         jobs = {} if takeover is None else takeover.jobs
         order = ORDER if takeover is None else plan["order"]
+        if drain:
+            # Keep the entire registered plan on disk. Only inherited entries
+            # may reach assessment, audit or a transport retry of the SAME run.
+            order = tuple(k for k in order if k in stages)
         index = None
         published = ()
         def mark(k, stage):
@@ -221,8 +230,13 @@ def launch(root, *, takeover=None, recovery=False, resume_v3=False):
                 index = call(work / "analysis.log", ROOT, "-m", "research_protocol.replay_analysis", root, *done)
                 published = done
             if not pending and not active and index is None:
-                record_event(work, "queue", "finished")
+                if drain:
+                    from .replay_pause import seal_pause
+                    seal_pause(root, stages, done)
+                record_event(work, "queue", "paused" if drain else "finished")
                 return
+            if drain and pending:
+                raise RuntimeError("Cannot schedule a new version while draining")
             if pending and not busy and active < 2:
                 key = pending[0]
                 needs = set(_NEED.get(key, ()))

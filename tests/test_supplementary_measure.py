@@ -95,6 +95,70 @@ class SupplementaryMeasureTest(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 idle.generation_window(root)
 
+    def paused_fixture(self, stages=None, order=None):
+        batch = self.run_dir.parent / "replay16/batch-v3"
+        if stages is None:
+            stages = dict(v19="incomplete", v45="partial_coverage", v46="complete",
+                          v07="complete", v08="missing_parent")
+        if order is None:
+            order = ["v19", "v45", "v46", "v07", "v08", "v47", "v09"]
+        save(batch / "plan.json", dict(order=order))
+        save(batch / "status.json", dict(stages=stages))
+        save(batch / "paused.json", dict(state="paused", pending=["v47", "v09"],
+             plan_sha256=filehash(batch / "plan.json"), status_sha256=filehash(batch / "status.json"),
+             reason="requested"))
+        return batch
+
+    @patch.object(idle.shutil, "disk_usage")
+    def test_idle_only_on_verified_pause(self, disk):
+        disk.return_value.free = 64 * 1024**3
+        root = self.run_dir.parent
+        batch = self.paused_fixture()
+        marker, status = batch / "paused.json", batch / "status.json"
+        seal, stages = read(marker), read(status)["stages"]
+        self.assertTrue(idle.generation_window(root))
+        for update in (dict(state="draining"), dict(status_sha256="0"*64), dict(plan_sha256="0"*64),
+                       dict(pending=[]), dict(pending=["v09", "v47"]), dict(pending=["v47"])):
+            save(marker, dict(seal, **update))
+            self.assertFalse(idle.generation_window(root))
+        write_bytes(marker, b"{")
+        self.assertFalse(idle.generation_window(root))
+        for stage in ("running", "preparing", "assessing", "auditing", "unknown"):
+            self.paused_fixture(dict(stages, v07=stage))
+            self.assertFalse(idle.generation_window(root))
+        self.paused_fixture(dict(stages, v99="complete"))
+        self.assertFalse(idle.generation_window(root))
+        self.paused_fixture(order=[*stages, "v07", "v47", "v09"])
+        self.assertFalse(idle.generation_window(root))
+        self.paused_fixture()
+        marker.unlink()
+        self.assertFalse(idle.generation_window(root))
+        save(status, dict(stages=dict(stages, v47="complete", v09="complete")))
+        self.assertTrue(idle.generation_window(root))
+
+    def test_paused_prefill_reuses_verified_checkpoints_and_seals(self):
+        frozen = self.fixture(small=True)
+        self.paused_fixture()
+        checkpoint = engine.checkpoint
+
+        def available():
+            return idle.generation_window(self.run_dir.parent)
+
+        def cached(directory, name, dependency_hash, calculate, previous=None):
+            return checkpoint(directory, name, dependency_hash, lambda: self.fail("cache miss: "+name), previous)
+
+        with patch.object(idle.shutil, "disk_usage") as disk, patch.object(runner, "frozen", return_value=frozen), \
+                patch("run.runtime_environment"), patch.object(engine, "identity", return_value=frozen[2].copy()), \
+                contextlib.redirect_stderr(io.StringIO()):
+            disk.return_value.free = 64 * 1024**3
+            self.assertTrue(idle.prefill(self.run_dir, *frozen[:2], available))
+            with patch.object(engine, "checkpoint", side_effect=cached) as check:
+                self.assertEqual(runner.execute(self.run_dir, self.anchor, self.shared,
+                                 prefill=lambda *a: idle.prefill(*a, available)), 0)
+                self.assertTrue(check.called)
+            self.assertTrue(self.run_dir.with_suffix(".zip").is_file())
+            self.assertTrue(self.run_dir.with_suffix(".receipt.json").is_file())
+
     def test_prefill_yields_and_resumes(self):
         cfg, manifest, method, profiles = frozen = self.fixture(small=True)
         with patch.object(runner, "frozen", return_value=frozen), patch("run.runtime_environment"), \

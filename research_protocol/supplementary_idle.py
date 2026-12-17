@@ -8,7 +8,7 @@ import subprocess
 import sys
 import time
 
-from pipeline.io import identifier, lock, read
+from pipeline.io import hexdigest, identifier, lock, read
 from research_reproduction import benchmark, experiment
 from measurement import engine
 if __package__:
@@ -17,18 +17,47 @@ else:
     import supplementary_measure as runner
 
 
+_FINAL_STAGES = {"complete", "partial_coverage", "incomplete", "missing_parent"}
+
+
+def _paused_window(batch, marker, status_bytes, stages):
+    """Only a sealed, drained replay may release its GPU with jobs still pending."""
+    if not set(stages.values()) <= _FINAL_STAGES:
+        return False
+    try:
+        pause = read(marker)
+        plan_bytes = (batch / "plan.json").read_bytes()
+        if (not isinstance(pause, dict) or pause.get("state") != "paused"
+                or pause.get("status_sha256") != hexdigest(status_bytes)
+                or pause.get("plan_sha256") != hexdigest(plan_bytes)):
+            return False
+        plan = json.loads(plan_bytes)
+    except (OSError, ValueError):
+        return False
+    order = plan.get("order") if isinstance(plan, dict) else None
+    if (not isinstance(order, list) or not all(isinstance(k, str) and k for k in order)
+            or len(order) != len(set(order)) or not set(stages) <= set(order)):
+        return False
+    pending = [k for k in order if k not in stages]
+    return bool(pending) and pause.get("pending") == pending
+
+
 def generation_window(root):
     """Fail closed. Yield with twenty full articles of headroom before the GPU handover."""
     batch = root / "replay16/batch-v3"
-    stages = read(batch / "status.json")["stages"]
+    status_bytes = (batch / "status.json").read_bytes()
+    stages = json.loads(status_bytes)["stages"]
     if "stopped" in stages.values():
         raise RuntimeError("Dispatch has stopped, inspect the replay before resuming")
     if shutil.disk_usage(root).free < 40 * 1024**3:
         raise RuntimeError("Space reserved for main replay")
+    marker = batch / "paused.json"
+    if marker.exists():
+        return _paused_window(batch, marker, status_bytes, stages)
     active = [k for k, v in stages.items() if v in ("running", "preparing", "assessing", "auditing", "anchor")]
     if not active:
         return (set(stages) == set(read(batch / "plan.json")["order"])
-                and set(stages.values()) <= {"complete", "partial_coverage", "incomplete", "missing_parent"})
+                and set(stages.values()) <= _FINAL_STAGES)
     if len(active) != 1 or stages[active[0]] != "running":
         return False
     folder = root / "lab/runs" / ("replay16-" + identifier(active[0]) + "-80-v1")
