@@ -144,6 +144,21 @@ def evaluate(name, done):
         return False
 
 
+def capacity():
+    """Reserve room for measurement. Only a single HTTP pool and one GPU user."""
+    try:
+        cg = Path("/sys/fs/cgroup")
+        stat = dict(line.split() for line in (cg / "memory.stat").read_text().splitlines())
+        room = int((cg / "memory.max").read_text()) - int(stat["anon"]) - int(stat["kernel"])
+        if room < 10 * 1024**3:
+            return 1
+        if room > 16 * 1024**3 and shutil.disk_usage(ROOT).free > 26 * 1024**3:
+            return 10
+    except (ValueError, KeyError, OSError):
+        pass
+    return 2
+
+
 def supervise():
     running, pending, done, failed = {}, list(BLOCKS), [], []
     checks = []
@@ -199,7 +214,8 @@ def supervise():
                     event("drain_failure", run=name)
             # Generation and GPU have separate account-wide locks in every checkout.
             # The corpus file is written only after all HTTP workers have exited.
-            if pending and not stopping and len(running) < 2 and all(
+            limit = capacity()
+            if pending and not stopping and len(running) < limit and all(
                     (LAB / "runs" / n / "result/cohort.json").is_file() for n in running):
                 name = pending.pop(0)
                 run = LAB / "runs" / name
@@ -215,7 +231,8 @@ def supervise():
                     running[name] = launch(name)
             save(QUEUE / "live.json", dict(pid=os.getpid(), archived=done, waiting=pending, failed=failed,
                  running={n: p.pid for n, p in running.items()}, free_gib=free, draining=stopping,
-                 score_checks=sum(f.done() for f in checks), updated_utc=datetime.now(timezone.utc).isoformat()))
+                 capacity=limit, score_checks=sum(f.done() for f in checks),
+                 updated_utc=datetime.now(timezone.utc).isoformat()))
             if running:
                 time.sleep(6)
     verified = sum(f.result() for f in checks)
