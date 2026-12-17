@@ -20,7 +20,9 @@ BLOCKS = tuple(f'night18-b{i:02d}-v1' for i in range(1, 31))
 PER_CELL = {'train': 8, 'validation': 1, 'internal_test': 1}
 SHA256 = '2ebbd8755fdfa555b04dffd067594bdbcc2b2e1e1d5d2437547808e434ba39bc'
 MANIFEST_SHA256 = 'aeca902cc599aa721514f55094bdac973af4076ea986d94b74b4226e1f35c911'
-PANEL_SHA256 = '8065ab4a8d188035e237d3200df08c30758c533a9cb7af64c84f527b415131a8'
+# fresh_input.admit rebuilds the language counts in first-occurrence order
+# on the partition (EN, RU), unlike the package header (RU, EN).
+PANEL_SHA256 = 'a0abd7ca3e6246b3ace3aeb2941aef9c38164744f6a72371206f8fb9b27350b4'
 ROLES_SHA256 = '0bb661338f07b3fb2c05af56bd6933c0baa65dd61d1aa207af01b805137041b1'
 check = fresh.check
 
