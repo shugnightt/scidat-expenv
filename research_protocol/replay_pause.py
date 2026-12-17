@@ -67,10 +67,17 @@ def identify(root, pid):
 
 
 def stop_idle(pid, start, verify, publish):
-    """Use a stable Linux process handle. Never send a signal by a reused PID."""
-    fd = os.pidfd_open(pid)
+    """Prefer a pidfd. On older Python builds check Linux start ticks before each signal."""
+    require(pid > 1 and pid != os.getpid() and start is not None, "Missing controller")
+    fd = (os.pidfd_open(pid) if callable(getattr(os, "pidfd_open", None))
+          and callable(getattr(signal, "pidfd_send_signal", None)) else None)
     try:
-        send = lambda sig: signal.pidfd_send_signal(fd, sig)
+        def send(sig):
+            require(process(pid)[0] == start, "Controller identity changed")
+            if fd is None:
+                os.kill(pid, sig)
+            else:
+                signal.pidfd_send_signal(fd, sig)
         require(process(pid)[:2] == (start, "S"), "Not asleep")
         verify()
         send(signal.SIGSTOP)
@@ -87,7 +94,8 @@ def stop_idle(pid, start, verify, publish):
             if process(pid)[0] == start:
                 send(signal.SIGCONT)
     finally:
-        os.close(fd)
+        if fd is not None:
+            os.close(fd)
     for _ in range(200):
         seen, state, _ = process(pid)
         if seen != start or state == "Z":

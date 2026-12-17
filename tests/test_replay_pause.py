@@ -65,7 +65,14 @@ class PauseTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 pause.check_transfer(root, task)
 
-    @unittest.skipUnless(sys.platform == "linux", "pidfd on JupyterHub")
+    def test_refuse_wrong_start(self):
+        with (patch.object(pause, "process", return_value=(8, "S", 1)),
+              patch.object(os, "kill") as send, patch.object(os, "pidfd_open", None, create=True)):
+            with self.assertRaises(ValueError):
+                pause.stop_idle(os.getpid()+10, 7, lambda: None, lambda: None)
+            send.assert_not_called()
+
+    @unittest.skipUnless(sys.platform == "linux", "Linux controller on JupyterHub")
     def test_idle_controller_only(self):
         p = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(20)"])
         try:
