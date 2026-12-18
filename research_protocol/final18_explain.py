@@ -34,9 +34,9 @@ def transformations(path):
         ensure(filehash(f)==rec["shards"]["kl_shuffle"],"Wrong original alignment shard")
         for r in stream_jsonl(f):
             key=r["source_id"],r["origin"],r["text_sha256"]
-            if key in assert_plan:
+            if key in observed:
                 continue
-            assert_plan.add(key)
+            observed.add(key)
             yield key,folder/"transformations"/(r["transformation_signature"]+".json")
     for folder in sorted((path/"measurement").glob("part-*/transformations")):
         for f in sorted(folder.glob("*.json")):

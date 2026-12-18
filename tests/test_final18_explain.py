@@ -1,9 +1,35 @@
 from unittest import TestCase
+from unittest.mock import patch
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import json
+from pipeline.io import filehash
+from research_protocol import final18_explain as explain
 from research_protocol.final18_explain import decompose
 from research_protocol.assessment import statistics
 
 
 class Components(TestCase):
+    def test_multiple_archives(self):
+        with TemporaryDirectory() as root:
+            home=Path(root)
+            area=home/"trace"
+            area.mkdir()
+            proof=[]
+            for name in ("pilot","second"):
+                base=home/"runs"/name/"datasets"/"trace"/"observations"
+                base.mkdir(parents=True)
+                shard=base/"kl_shuffle.jsonl"
+                row=dict(source_id="1",origin="human",text_sha256="hash",transformation_signature="s")
+                shard.write_text(json.dumps(row)+"\n",encoding="utf-8")
+                proof.append(dict(run=name,shards=dict(kl_shuffle=filehash(shard))))
+            (area/"plan.json").write_text(json.dumps({"archive":proof}),encoding="utf-8")
+            with patch.object(explain,"X",home),patch.object(explain,"SUP",home/"unused"):
+                paths=list(explain.transformations(area))
+            self.assertEqual(len(paths),1)
+            self.assertEqual(paths[0][0],("1","human","hash"))
+            self.assertEqual(paths[0][1].name,"s.json")
+
     def test_equal_frequency_of_zeros_does_not_cancel(self):
         rows=[]
         for lang in ("ru","en"):
