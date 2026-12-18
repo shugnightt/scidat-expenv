@@ -14,7 +14,7 @@ from generation.records import digest
 from measurement import engine
 from measurement.geometry import windows
 from pipeline.io import filehash, hexdigest, lock, read, save, canonical
-from .final18_external import ROOT, OUT, HOME, SLUGS, V10_SIGNATURE, runtime, TARGET
+from .final18_external import ROOT, OUT, HOME, SLUGS, V10_SIGNATURE, runtime, TARGET, token_count
 from .assessment import ensure, statistics
 from .independent_primary import scalar
 from .night18_score import FIELDS
@@ -159,8 +159,17 @@ def assemble(pool,cycle):
 
 
 def observations(selected):
-    return [dict(source_id=d["source_id"],origin=d["origin"],lang=d["lang"],**{k:d["value"][k]
-                 for k in ("tts","perturbation","shuffle")}) for d in selected]
+    rows=[]
+    for d in selected:
+        v=d["value"]
+        tokens=v.get("n_tokens")
+        if tokens is None:
+            # Legacy compact records omit the length diagnostic used only for scalar AUC.
+            tokens=token_count(d["text"])
+        ensure(tokens>=100,"No complete TTS window")
+        rows.append(dict(source_id=d["source_id"],origin=d["origin"],lang=d["lang"],tokens=tokens,
+                         **{k:v[k] for k in ("tts","perturbation","shuffle")}))
+    return rows
 
 
 def evaluate(selected):
