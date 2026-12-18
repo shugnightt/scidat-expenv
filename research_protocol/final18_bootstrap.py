@@ -29,7 +29,7 @@ LOW = (0, 2, 3)
 TURNS = 128
 EPS = 1e-10
 ROOT = Path(os.environ.get("F", "."))
-EXT = ROOT / "final18-external-v1"
+EXT = ROOT / "final18-primary-v1"
 SCIDAT = ROOT / "final18-frozen-v1"
 STUDY = "final18-grouped-v1"
 
