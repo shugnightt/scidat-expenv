@@ -14,6 +14,8 @@ _ISSUE = re.compile(
     r"|\b(?:please (?:provide|send|supply|share)|your (?:request|instructions)|word count|as an ai|"
     r"end of (?:report|article|paper)|placeholder|full bibliographic entries would|purposely general to avoid|"
     r"this report is based solely on the data provided|as per the requirements|I cannot generate|"
+    r"your (?:prompt|assignment)|provided (?:source text|prompt)|a comprehensive list of references"
+    r"(?: would| should| can| is omitted)|references (?:have been |are )?omitted|"
     r"по вашему запросу|как языковая модель|предоставьте исходный текст|количество слов в тексте)\b"
     r"|\[(?:insert|missing|name|date|year|your|author|add|укажите|вставьте)\b", re.I)
 _HEAD = re.compile(r"^[ \t]{0,3}(?P<sym>#{1,6})[ \t]+(?P<body>[^#\r\n]{1,400})[ \t]*$", re.M)
@@ -41,14 +43,16 @@ def edits(raw):
     out = []
     for m in _HEAD.finditer(raw):
         body = m["body"].strip()
-        if (not _LETTERS.search(body) or body.startswith(("!", "/", "<", "="))
+        if (not _LETTERS.search(body) or body.startswith(("!", "/", "<", "=", "$"))
                 or re.match(r"(?:define|include|ifdef|pragma|!/)\b", body, re.I)):
             raise ValueError("unsafe_heading")
         out.append((*m.span("sym"), "heading"))
     for m in _SPAN.finditer(raw):
         body = m["body"]
         if (not _LETTERS.search(body) or _RISK.search(body) or body != body.strip()
-                or raw[:m.start()].rsplit("\n", 1)[-1].count("$") % 2):
+                or raw[:m.start()].count("$") % 2
+                or re.match(r"[ \t]*(?:[=+^*/<>]|[-+]\s*\d)", raw[m.end():])
+                or re.search(r"[=+^*/<>][ \t]*$", raw[max(0,m.start()-12):m.start()])):
             raise ValueError("unsafe_emphasis")
         tag = "bold" if len(m["sym"]) == 2 else "italic"
         out.extend([(*m.span("sym"), tag), (m.end("body"), m.end(), tag)])
@@ -74,7 +78,7 @@ def render_en(response):
     text = unmark(raw, changes)
     if _WORD.findall(raw) != _WORD.findall(text) or re.sub(r"[\s*#]", "", raw) != re.sub(r"[\s*#]", "", text):
         raise ValueError("lexical_change")
-    if _LAYOUT.search(text) or _SPAN.search(text) or _delivery(text, text) or edits(text):
+    if "*" in text or _LAYOUT.search(text) or _delivery(text, text) or edits(text):
         raise ValueError("residual_markup")
     return text
 
