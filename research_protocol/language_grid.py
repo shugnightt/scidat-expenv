@@ -95,12 +95,13 @@ def ordered(arms, ids):
 def shuffle_terms(data, parents, weights):
     """Compute unnormalised KL numerators in all 128 orders, retaining alignment number."""
     h, g = data
+    ensure(all(np.all((side >= 0) & (side <= 2)) for side in (h, g)), "Invalid cosine shift")
     check(h, np.broadcast_to(h[0], h.shape))
-    h, g = h[0]+1e-10, g+1e-10
     size = int(weights[0].sum())
     ensure(np.all(weights.sum(axis=1) == size), "Different draw sizes")
-    schedule = [make_schedule([dict(p,shuffle=x) for p,x in zip(parents,h)], weights.max(0), o)
+    schedule = [make_schedule([dict(p,shuffle=x) for p,x in zip(parents,h[0])], weights.max(0), o)
                 for o in ORIGINS]
+    h, g = h[0]+1e-10, g+1e-10
     def positions(s, w):
         docs = s["documents"]
         use = w[docs] > s["copies"]
@@ -138,10 +139,15 @@ def prepare(data, parents, w, fixed, flexible):
             columns.append((freq(fixed[None,:]), freq(flexible)))
         bins.append(columns)
     shifts = [w@side.T for side in data["perturbation"]]
-    return bins, shifts, shuffle_terms(data["shuffle"],parents,w)
+    terms = shuffle_terms(data["shuffle"], parents, w)
+    support = [w @ side.T > 0 for side in data["shuffle"]]
+    return bins, shifts, terms, support
 
 
 def combine(r, e, i, j):
+    # As in index_shuffle, each class needs positive raw mass across the pooled languages.
+    for ru, en in zip(r[3], e[3]):
+        ensure(np.all(ru[:, i] | en[:, j]), "Undefined shuffle draw: zero_raw_shuffle_mass")
     tts = []
     for mode in (0,1):
         a,b = [r[0][o][i][mode] + e[0][o][j][mode] for o in (0,1)]

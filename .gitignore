@@ -19,3 +19,9 @@ __pycache__/
 /are-ai-detectors-good-enough.pdf
 /reproduction-data/
 /reproduction-runs/
+# Private working papers, generated research dashboards and imported measurements.
+/docs/research/
+/output/
+/scidat-*.zip
+/scidat-benchmarks17-final.json
+/FINAL_ENVIRONMENT_REQUEST.md
