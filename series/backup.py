@@ -89,10 +89,10 @@ def _inventory(root, study):
         done = batch["status"] == "done"
         add(f"{base}/verified/{run}.json", done)
         add(f"{base}/quality/{run}.json", done)
-        add(f"{base}/observations/{run}.json")
+        add(f"{base}/observations/{run}.json", done)
         segment = f"{base}/segments/{run}"
         for key in SEGMENT_FILES:
-            add(f"{segment}/{key}.json")
+            add(f"{segment}/{key}.json", done)
         add(f"{segment}/measurement-checkpoints/method.json")
         add(f"exports/{run}.receipt.json", done)
         directory = f"runs/{run}"
@@ -106,6 +106,10 @@ def _inventory(root, study):
         for name in ("execution.json", "measurement-checkpoints/method.json", "tables/summary.json",
                      "tables/memberships.csv", "profiling/summary.json"):
             add(result + "/" + name)
+        # Whole-sentence matches in quality.audit use these exact spans.
+        # The paired segment cut points alone cannot reproduce those checks.
+        for item in children(result + "/sentence-boundaries", r"[a-f0-9]{64}\.json"):
+            add(item)
         gen = result + "/generation"
         sessions = list(children(gen + "/sessions", r"[a-f0-9]{32}\.json"))
         if done and not sessions:
@@ -152,7 +156,8 @@ def _capture(root, study):
     pinned = {}
     for name, sig in before.items():
         if (name.endswith(("/state.json", "/selected.json", "/finished.json"))
-                or "/reports/" in name or "/sessions/" in name or "/timing/" in name):
+                or "/reports/" in name or "/sessions/" in name or "/timing/" in name
+                or name.startswith(f"studies/{study}/resources/")):
             pinned[name] = _read(root / name, sig)
         elif (name.rsplit("/", 1)[-1].startswith("attempt-") and "/documents/" in name
               and name.split("/generation/", 1)[0] + "/cohort.json" not in before):
@@ -172,6 +177,12 @@ def _write(root, study, draft):
     with zipfile.ZipFile(draft, "w", zipfile.ZIP_DEFLATED, compresslevel=6) as archive:
         for name, sig in sorted(paths.items()):
             data = pinned[name] if name in pinned else _read(root / name, sig)
+            if "/result/sentence-boundaries/" in name:
+                body = json.loads(data)
+                checksum = body.pop("payload_sha256")
+                filename = digest([body["method_sha256"], body["text_sha256"]]) + ".json"
+                if digest(body) != checksum or name.rsplit("/", 1)[-1] != filename:
+                    raise ValueError(f"Sentence checkpoint mismatch: {name}")
             if "/generation/documents/" in name or name.endswith("/generation/snapshot.json"):
                 envelope = json.loads(data)
                 row = envelope["record"]

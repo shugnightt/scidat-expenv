@@ -107,6 +107,11 @@ def _stage(folder, sid, doc, stage, snap, sessions, summary, journals):
                and a["duration_seconds"] >= 0, "missing attempt timing")
         event = dict(source_id=sid, lang=doc["lang"], stage=stage, i=i, state=state,
                      session_id=session, reason=a.get("reason"), error_kind=None)
+        if "request_slot" in a:
+            slot = a["request_slot"]
+            if not snap["synthetic"] and slot is not None:
+                _check(type(slot) is int and 0 <= slot < 20, "invalid request slot")
+            event.update(request_slot=slot, started_at=a["started_at"], finished_at=a["finished_at"])
         if state == "failed":
             error = a["error"]
             _check("response" not in a and "reason" not in a and error["kind"]

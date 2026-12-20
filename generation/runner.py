@@ -6,6 +6,7 @@ import itertools
 import os
 import platform
 import ssl
+import sys
 import threading
 import time
 import uuid
@@ -224,12 +225,16 @@ class Stage:
         source = session.sources[self.sid]
         with span("generation.attempt", source_id=self.sid, lang=source["lang"], stage=self.name, attempt=i,
                   synthetic=session.synthetic, retry_in_session=self.tries > 1):
+            if not session.synthetic and sys.platform.startswith("linux"):
+                from .slots import request_slot
+                with request_slot(session.stop) as slot:
+                    return self._request(session, i, slot)
             return self._request(session, i)
 
-    def _request(self, session, i):
+    def _request(self, session, i, slot=None):
         path = self.path / f"attempt-{i:06d}.json"
         attempt = {"stage_sha256": self.key, "attempt": i, "session_id": session.id,
-                   "started_at": utc(), "state": "started"}
+                   "started_at": utc(), "state": "started", "request_slot": slot}
         with span("generation.attempt.write_started"):
             write_record(path, attempt)
         start = time.monotonic()

@@ -26,15 +26,11 @@ ROOT = Path(__file__).resolve().parents[1]
 
 @contextmanager
 def production_lock():
-    """A single generator per Linux account, independent of checkout and browser."""
+    """A single owner of the Linux account's shared request budget."""
     import sys
     if sys.platform.startswith("linux"):
-        import socket
-        with socket.socket(socket.AF_UNIX) as sock:
-            try:
-                sock.bind("\0scidat.generation." + str(os.getuid()))
-            except OSError as exc:
-                raise RuntimeError("Серверная квота генерации уже занята") from exc
+        from generation.slots import production_lock as owner
+        with owner():
             yield
     else:
         with lock(Path.home() / ".cache/scidat/server-iteration.lock"):

@@ -8,7 +8,7 @@ import unittest
 from unittest.mock import patch
 from zipfile import ZipFile
 
-from generation.records import write_record
+from generation.records import digest, write_record
 from pipeline.io import filehash, hexdigest, save, write_bytes
 from series import backup
 
@@ -26,6 +26,7 @@ class PrivateBackup(unittest.TestCase):
         save(self.study / "plan.json", {"seed": 42})
         save(self.study / "quality/b01.json", [{"max_match": 12}])
         save(self.study / "verified/b01.json", {"count": 1})
+        save(self.study / "observations/b01.json", {"articles": [], "segments": []})
         save(self.study / "reports/articles.json", {"n": 1})
         save(self.root / "exports/b01.receipt.json", {"size": 20})
         self.segment = self.study / "segments/b01"
@@ -128,6 +129,19 @@ class PrivateBackup(unittest.TestCase):
             self.export()
         self.assertFalse(self.target.exists())
 
+    def test_exact_sentence_boundaries_for_quality_replay(self):
+        body = dict(text_sha256=hexdigest(self.article), method_sha256=hexdigest(b"test"),
+                    spans=[[0, len(self.article.decode())]])
+        filename = digest([body["method_sha256"], body["text_sha256"]]) + ".json"
+        path = self.result / "sentence-boundaries" / filename
+        save(path, dict(body, payload_sha256=digest(body)))
+        self.export()
+        with ZipFile(self.target) as z:
+            self.assertEqual(z.read(path.relative_to(self.root).as_posix()), path.read_bytes())
+        save(path, dict(body, payload_sha256="bad"))
+        with self.assertRaisesRegex(ValueError, "Sentence checkpoint mismatch"):
+            backup.create("demo", self.root / "bad.zip", self.root)
+
     def test_verify_cli(self):
         status = self.export()
         args = ["series.backup", "--verify", str(self.target), "--sha256", status["sha256"]]
@@ -179,6 +193,42 @@ class PrivateBackup(unittest.TestCase):
             self.assertTrue(json.loads(z.read("studies/demo/state.json"))["updated"])
             self.assertEqual(json.loads(z.read(info["unresolved"][0]))["record"]["state"], "started")
         self.assertEqual(json.loads(self.pending.read_bytes())["record"]["state"], "succeeded")
+
+    def test_require_complete_batch_outputs(self):
+        for path in (self.study / "observations/b01.json", self.segment / "run-receipt.json"):
+            with self.subTest(path=path.name):
+                data = path.read_bytes()
+                path.unlink()
+                try:
+                    with self.assertRaises(FileNotFoundError):
+                        self.export()
+                    self.assertFalse(self.target.exists())
+                finally:
+                    write_bytes(path, data)
+
+    def test_live_resource_updates_do_not_restart_zip_after_cutoff(self):
+        # A long ZIP can span many telemetry ticks. The snapshot must keep
+        # the values as of the cutoff even when every write sees a new tick.
+        names = ("passport.json", "live.json", "batches.json")
+        for name in names:
+            save(self.study / "resources" / name, {"tick": 0})
+        capture = backup._capture
+        calls = []
+
+        def monitor(*args):
+            frozen = capture(*args)
+            calls.append(1)
+            for name in names:
+                save(self.study / "resources" / name, {"tick": len(calls)})
+            return frozen
+
+        with patch.object(backup, "_capture", side_effect=monitor):
+            self.export()
+        self.assertEqual(len(calls), 1)
+        with ZipFile(self.target) as z:
+            for name in names:
+                self.assertEqual(json.loads(z.read(f"studies/demo/resources/{name}")), {"tick": 0})
+                self.assertEqual(json.loads((self.study / "resources" / name).read_bytes()), {"tick": 1})
 
     def test_symlink_disallowed(self):
         path = self.study / "selected.json"

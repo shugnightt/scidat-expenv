@@ -5,6 +5,7 @@ child run.py process owns the global generator lock and the measurement lock.
 """
 import argparse
 from collections import Counter
+from contextlib import nullcontext
 import os
 from pathlib import Path
 import re
@@ -82,6 +83,7 @@ def plan_for(root, args, folder):
     require(len(set(order["ru"] + order["en"])) == sum(map(len, order.values())), "Duplicate keys")
     return dict(protocol=PROTOCOL, name=name, target=args.target, synthetic=args.synthetic,
                 seed=args.seed, order=order, excluded_by=ancestry, prior_accepted=sorted(used),
+                overlap_tail=args.overlap_tail, tail_threshold=5 if args.overlap_tail else 0,
                 catalog_receipt=filehash(args.catalog / "receipt.json"), code=current_code(args.synthetic),
                 batch_per_language=10, source_match_words=30, internal_repeat_words=50,
                 max_completed_answers_per_stage=11, max_simultaneous_requests=20)
@@ -226,14 +228,35 @@ def publish(folder, plan, batches, final):
     return counts
 
 
-def _spawn(argv, log):
+def _spawn(argv, log, owner=None):
     log.parent.mkdir(parents=True, exist_ok=True)
+    options = {}
+    if owner is not None:
+        fd = owner.fileno()
+        options = dict(pass_fds=(fd,), env=dict(os.environ, SCIDAT_OWNER_FD=str(fd)))
     with log.open("ab") as out:
         return subprocess.Popen([sys.executable, "-uB", *map(str, argv)], cwd=ROOT, stdin=subprocess.DEVNULL,
-                                stdout=out, stderr=subprocess.STDOUT)
+                                stdout=out, stderr=subprocess.STDOUT, **options)
 
 
-def _scheduler(root, folder, args, plan, state):
+def ready_for_next(root, live, threshold):
+    """At most two concurrent generation batches and one extra article worker."""
+    if len(live) >= (3 if threshold else 2):
+        return False
+    pending = [root/"runs"/r for r in live if not (root/"runs"/r/"result"/"cohort.json").exists()]
+    if not pending:
+        return True
+    if not threshold or len(pending) > 1:
+        return False
+    path = pending[0]/"status.json"
+    if not path.is_file():
+        return False
+    status = read(path)
+    return (status["status"] == "running" and status["stage"] == "generation"
+            and status["done"] > 0 and 0 <= status["total"] - status["done"] <= threshold)
+
+
+def _scheduler(root, folder, args, plan, state, owner):
     path = folder / "state.json"
     batches = state["batches"]
     active = {}
@@ -257,7 +280,7 @@ def _scheduler(root, folder, args, plan, state):
             argv = ["-m", "series.run", "post", "--workspace", root, "--id", args.id, "--batch", run]
         b["status"] = kind
         record("starting " + kind, b)
-        p = _spawn(argv, folder / "logs" / (run+"-"+kind+".log"))
+        p = _spawn(argv, folder / "logs" / (run+"-"+kind+".log"), owner if kind=="primary" else None)
         active[run] = (b, kind, p)
         b["pid"] = p.pid
         record("started " + kind, b)
@@ -288,7 +311,7 @@ def _scheduler(root, folder, args, plan, state):
             if ready and not any(k=="post" for _,k,_ in active.values()):
                 launch(ready[0], "post")
             live = [r for r, (_,k,_) in active.items() if k=="primary"]
-            if len(live) < 2 and all((root/"runs"/r/"result"/"cohort.json").exists() for r in live):
+            if ready_for_next(root, live, plan["tail_threshold"]):
                 waiting = [b for b in backlog if "accepted" not in b and b["id"] not in active]
                 if waiting:
                     launch(waiting[0], "primary")
@@ -339,6 +362,8 @@ def main():
     start.add_argument("--seed", required=True, type=int)
     start.add_argument("--exclude", action="append", help="previous completed series, repeatable")
     start.add_argument("--synthetic", action="store_true")
+    start.add_argument("--overlap-tail", action="store_true",
+                       help="Linux only: allow a second batch while up to five documents finish, shared 20 slots")
     args = parser.parse_args()
     environment()
     root = args.workspace.resolve()
@@ -367,8 +392,13 @@ def main():
                 require(b["archive"] == filehash(root/"exports"/(b["id"]+".zip")), "Changed ZIP")
             print("Already finished, hashes verified", state["accepted"])
             return
-        with monitor(folder / "resources"):
-            _scheduler(root, folder, args, plan, state)
+        guard = nullcontext()
+        if args.overlap_tail and not args.synthetic:
+            require(sys.platform.startswith("linux"), "Batch overlap needs the Linux request limiter")
+            from generation.slots import dispatcher
+            guard = dispatcher()
+        with guard as owner, monitor(folder / "resources"):
+            _scheduler(root, folder, args, plan, state, owner)
 
 
 if __name__ == "__main__":

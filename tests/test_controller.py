@@ -8,10 +8,27 @@ import unittest
 import zipfile
 
 from series import catalog
-from series.run import ROOT, next_batch, read, hexdigest
+from series.run import ROOT, next_batch, read, hexdigest, ready_for_next, save
 
 
 class ControllerTests(unittest.TestCase):
+    def test_overlap_backpressure(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self.assertTrue(ready_for_next(root, [], 5))
+            self.assertFalse(ready_for_next(root, ["a"], 5))
+            state = root/"runs/a/status.json"
+            for done, allowed in ((0,False),(14,False),(15,True),(19,True)):
+                save(state, dict(status="running", stage="generation", total=20, done=done))
+                self.assertEqual(ready_for_next(root, ["a"], 5), allowed)
+                self.assertFalse(ready_for_next(root, ["a"], 0))
+                self.assertFalse(ready_for_next(root, ["a","b"], 5))
+            save(root/"runs/b/result/cohort.json", [])
+            self.assertTrue(ready_for_next(root, ["a","b"], 5))
+            self.assertFalse(ready_for_next(root, ["a","b","c"], 5))
+            save(state, dict(status="failed", stage="generation", total=20, done=18))
+            self.assertFalse(ready_for_next(root, ["a"], 5))
+
     def test_deficits(self):
         plan = dict(name="s", batch_per_language=10, target=11,
                     order={l:[l+str(i) for i in range(19)] for l in ("ru","en")})
